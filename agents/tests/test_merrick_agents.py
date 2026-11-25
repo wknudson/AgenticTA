@@ -175,7 +175,8 @@ def test_live_pipeline_redacts_before_model_and_traces_counts_only(client, monke
     assert 'Alice' not in question['text'] and '@' not in question['text'] and '555' not in question['text']
     assert 'text' not in str(captured['metrics']) and 'Alice' not in str(captured['metrics'])
     cards = client.get('/agents/misconceptions/insights?class_id=1').json()['insights']
-    matching = [c for c in cards if c['topic'] == 'Mitosis versus meiosis' and c['model_used'] == 'ollama:phi3']
+    spec = pipeline.model_spec('misconceptions', 'local')
+    matching = [c for c in cards if c['topic'] == 'Mitosis versus meiosis' and c['model_used'] == f"{spec['provider']}:{spec['model']}"]
     assert len(matching) == 1 and matching[0]['evidence_count'] == 3
     assert matching[0]['suggestion']['supporting_student_count'] == 2
     assert first['insights_found'] == 1
@@ -185,9 +186,9 @@ def test_cluster_rejects_fabricated_references(monkeypatch):
     class Model:
         def invoke(self, messages):
             assert langsmith.get_tracing_context()['enabled'] is False
-            return SimpleNamespace(content=json.dumps({"clusters": [{"topic": "Cells", "question_ids": [999]}]}))
+            return SimpleNamespace(content=json.dumps({"assignments": {"1": 999}}))
     monkeypatch.setattr(pipeline, 'get_model', lambda *args, **kwargs: Model())
-    with pytest.raises(ValueError, match='unknown question ids'):
+    with pytest.raises(ValueError, match='invalid group number'):
         pipeline.cluster([{"id": 1, "text": "What is mitosis?"}])
     assert pipeline.cluster([]) == []
 

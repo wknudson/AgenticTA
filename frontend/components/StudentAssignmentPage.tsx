@@ -6,6 +6,7 @@ import {
 } from '../services/api';
 import { chatWithTutor } from '../services/aiService';
 import StudentCalendar from './agents/StudentCalendar';
+import StudentGames from './agents/StudentGames';
 
 const STUDENT_SESSION_KEY = 'lyrning_student_session';
 
@@ -227,7 +228,7 @@ const StudentAssignmentPage: React.FC<StudentAssignmentPageProps> = ({ classId, 
       </div>
       <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-[2fr_1fr] gap-6">
         <div className="space-y-6">
-        <StudentCalendar classId={classId} />
+          <StudentCalendar classId={classId} token={session?.token ?? ''} />
         <div className="bg-white border border-gray-200 rounded-2xl p-6">
           <h1 className="text-2xl font-bold text-gray-900">{assignment.assignmentName}</h1>
           {assignment.description && <p className="text-gray-700 mt-2">{assignment.description}</p>}
@@ -245,6 +246,10 @@ const StudentAssignmentPage: React.FC<StudentAssignmentPageProps> = ({ classId, 
               Current score: {payload.grade.pointsEarned ?? 'Pending'} pts ({payload.grade.percentage ?? 'Pending'}%, {payload.grade.letterGrade ?? 'Pending'})
             </div>
           )}
+        </div>
+
+        <div className="bg-gray-50 border border-gray-200 rounded-2xl p-6">
+          <StudentGames classId={classId} token={session?.token ?? ''} />
         </div>
 
         <div className="bg-white border border-gray-200 rounded-2xl p-6 space-y-6">

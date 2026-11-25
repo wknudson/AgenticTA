@@ -15,6 +15,7 @@ from typing import Any, Callable, Iterable
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import ToolMessage
+from .scope import validate_tool_scope
 
 # ---------------------------------------------------------------- 1. hard blocks
 BLOCKED_ACTION_PATTERNS = [
@@ -52,6 +53,10 @@ class BlockedActionsMiddleware(AgentMiddleware):
                 name=name,
                 status="error",
             )
+        try:
+            validate_tool_scope(request.tool_call.get("args", {}))
+        except PermissionError as exc:
+            return ToolMessage(content=str(exc), tool_call_id=request.tool_call["id"], name=name, status="error")
         return handler(request)
 
 

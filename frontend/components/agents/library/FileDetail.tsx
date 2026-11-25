@@ -3,12 +3,12 @@ import {
   archiveFile,
   DateMention,
   DOC_TYPE_LABELS,
-  downloadUrl,
   FileDetail as Detail,
   getFile,
   reprocessFile,
   updateLabels,
 } from './libraryApi';
+import { downloadAgentFile } from '../../../services/agentsApi';
 
 interface Props {
   fileId: number;
@@ -179,9 +179,12 @@ const FileDetail: React.FC<Props> = ({ fileId, units, docTypes, onClose, onChang
                   {rechecking ? 'Re-checking…' : 'Re-check with AI'}
                 </button>
               )}
-              <a href={downloadUrl(fileId)} className="px-4 py-2 text-sm rounded-lg border border-gray-300 hover:bg-gray-50">
+              <button type="button" onClick={() => {
+                void downloadAgentFile(`/filing/files/${fileId}/download`, file.original_name)
+                  .catch((err) => setError(err instanceof Error ? err.message : 'Download failed.'));
+              }} className="px-4 py-2 text-sm rounded-lg border border-gray-300 hover:bg-gray-50">
                 Download original
-              </a>
+              </button>
               <button type="button" onClick={archive} className="px-4 py-2 text-sm rounded-lg border border-red-200 text-red-700 hover:bg-red-50 ml-auto">
                 Archive
               </button>

@@ -13,6 +13,7 @@ import SchedulerPanel from './SchedulerPanel';
 export interface AgentPanelProps {
   classId: number;
   teacherId: number;
+  teacherToken?: string;
 }
 
 export interface AgentTab {

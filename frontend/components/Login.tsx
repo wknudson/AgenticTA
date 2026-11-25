@@ -42,6 +42,7 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
           firstName: data.firstName,
           lastName: data.lastName,
           email: data.email,
+          teacherToken: data.teacherToken,
         };
         try {
           window.localStorage.setItem('lyrning_session', JSON.stringify(session));

@@ -1,5 +1,5 @@
 import express from 'express';
-import { query } from '../db/connection.js';
+import { db, query } from '../db/connection.js';
 import { requireStudentAuth, type StudentAuthedRequest } from '../auth/studentToken.js';
 import { llm, LLM_MODEL } from '../ai/client.js';
 
@@ -500,6 +500,89 @@ router.get('/assignments/:classId/:assignmentId', requireStudentAuth, async (req
   } catch (error) {
     console.error('Student assignment payload error:', error);
     return res.status(500).json({ success: false, error: 'Failed to load assignment' });
+  }
+});
+
+// Study games are formative practice. Flashcards record self-assessments; scored
+// games are checked here. The student identity always comes from the verified token.
+router.get('/games/:classId', requireStudentAuth, async (req: StudentAuthedRequest, res) => {
+  try {
+    const studentId = req.studentAuth?.studentId;
+    const classId = Number(req.params.classId);
+    if (!studentId || !Number.isFinite(classId)) return res.status(400).json({ success: false, error: 'Invalid class id' });
+    const enrolled = await query('SELECT 1 FROM student_classes WHERE student_id = $1 AND class_id = $2', [studentId, classId]);
+    if (!enrolled.rows.length) return res.status(403).json({ success: false, error: 'You are not enrolled in this class' });
+    const result = await query(
+      `SELECT activity_id, assignment_id, unit, kind, title, items_json
+       FROM study_activities WHERE class_id = $1 AND status = 'published' ORDER BY created_at DESC`, [classId]
+    );
+    return res.json({ success: true, activities: result.rows.map((row) => ({
+      activityId: Number(row.activity_id), assignmentId: row.assignment_id == null ? null : Number(row.assignment_id),
+      unit: row.unit, kind: row.kind, title: row.title, items: JSON.parse(String(row.items_json)),
+    })) });
+  } catch (error) {
+    console.error('Student games load error:', error);
+    return res.status(500).json({ success: false, error: 'Failed to load study games' });
+  }
+});
+
+router.post('/games/:classId/:activityId/responses', requireStudentAuth, async (req: StudentAuthedRequest, res) => {
+  try {
+    const studentId = req.studentAuth?.studentId;
+    const classId = Number(req.params.classId);
+    const activityId = Number(req.params.activityId);
+    const ratings = (req.body as { ratings?: unknown })?.ratings;
+    if (!studentId || !Number.isInteger(classId) || !Number.isInteger(activityId) || !Array.isArray(ratings) || !ratings.length || ratings.length > 100) {
+      return res.status(400).json({ success: false, error: 'Invalid activity ratings' });
+    }
+    const enrolled = await query('SELECT 1 FROM student_classes WHERE student_id = $1 AND class_id = $2', [studentId, classId]);
+    if (!enrolled.rows.length) return res.status(403).json({ success: false, error: 'You are not enrolled in this class' });
+    const found = await query(
+      "SELECT kind, items_json FROM study_activities WHERE activity_id = $1 AND class_id = $2 AND status = 'published'", [activityId, classId]
+    );
+    if (!found.rows.length) return res.status(404).json({ success: false, error: 'Published activity not found' });
+    const items = JSON.parse(String(found.rows[0].items_json)) as Array<{ back: string }>;
+    const kind = String(found.rows[0].kind);
+    if (!['flashcards', 'matching', 'fill_in'].includes(kind)) {
+      return res.status(400).json({ success: false, error: 'Unsupported game kind' });
+    }
+    const normalize = (value: string) => value.trim().toLowerCase().replace(/[.!?]+$/, '').trim();
+    const normalized: Array<{ itemIndex: number; known: number }> = [];
+    for (const raw of ratings) {
+      const rating = raw as { itemIndex?: unknown; known?: unknown; answer?: unknown };
+      if (!Number.isInteger(rating?.itemIndex) || Number(rating.itemIndex) < 0 || Number(rating.itemIndex) >= items.length) {
+        return res.status(400).json({ success: false, error: 'Each response needs a valid itemIndex' });
+      }
+      const itemIndex = Number(rating.itemIndex);
+      if (normalized.some((item) => item.itemIndex === itemIndex)) {
+        return res.status(400).json({ success: false, error: 'Duplicate itemIndex in response batch' });
+      }
+      if (kind === 'flashcards') {
+        if (typeof rating.known !== 'boolean') return res.status(400).json({ success: false, error: 'Flashcards need a boolean known value' });
+        normalized.push({ itemIndex, known: rating.known ? 1 : 0 });
+      } else {
+        if (typeof rating.answer !== 'string' || !rating.answer.trim() || rating.answer.length > 500) {
+          return res.status(400).json({ success: false, error: 'Scored games need an answer of 1 to 500 characters' });
+        }
+        const correct = kind === 'matching' ? rating.answer === items[itemIndex].back
+          : normalize(rating.answer) === normalize(items[itemIndex].back);
+        normalized.push({ itemIndex, known: correct ? 1 : 0 });
+      }
+    }
+    const save = db.prepare(
+        `INSERT INTO study_activity_responses (activity_id, student_id, item_index, is_correct)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(activity_id, student_id, item_index) DO UPDATE SET
+           is_correct = excluded.is_correct, answered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`
+    );
+    db.transaction(() => {
+      for (const rating of normalized) save.run(activityId, studentId, rating.itemIndex, rating.known);
+    })();
+    return res.json({ success: true, ratingsRecorded: normalized.length,
+      results: normalized.map((rating) => ({ itemIndex: rating.itemIndex, correct: Boolean(rating.known) })) });
+  } catch (error) {
+    console.error('Student game rating error:', error);
+    return res.status(500).json({ success: false, error: 'Failed to record study ratings' });
   }
 });
 

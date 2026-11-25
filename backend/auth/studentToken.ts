@@ -1,7 +1,8 @@
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import { sessionSecret } from './sessionSecret.js';
 
-const STUDENT_JWT_SECRET = process.env.STUDENT_JWT_SECRET || process.env.JWT_SECRET || 'dev-student-secret-change-me';
+const STUDENT_JWT_SECRET = sessionSecret('STUDENT');
 const STUDENT_JWT_EXPIRES_IN =
   (process.env.STUDENT_JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] | undefined) || '8h';
 
@@ -12,6 +13,12 @@ export interface StudentTokenPayload {
 
 export interface StudentAuthedRequest extends Request {
   studentAuth?: StudentTokenPayload;
+}
+
+export function verifyStudentToken(token: string): StudentTokenPayload {
+  const decoded = jwt.verify(token, STUDENT_JWT_SECRET, { algorithms: ['HS256'] }) as StudentTokenPayload;
+  if (decoded?.role !== 'student' || !Number.isInteger(decoded.studentId) || decoded.studentId <= 0) throw new Error('Invalid student token');
+  return { role: 'student', studentId: decoded.studentId };
 }
 
 export function issueStudentToken(studentId: number): string {
@@ -38,7 +45,7 @@ export function requireStudentAuth(req: StudentAuthedRequest, res: Response, nex
   }
 
   try {
-    const decoded = jwt.verify(token, STUDENT_JWT_SECRET) as StudentTokenPayload;
+    const decoded = verifyStudentToken(token);
     if (!decoded || decoded.role !== 'student' || !Number.isFinite(decoded.studentId)) {
       res.status(401).json({ success: false, error: 'Invalid student auth token' });
       return;

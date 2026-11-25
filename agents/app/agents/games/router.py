@@ -2,33 +2,58 @@ from __future__ import annotations
 
 import json
 
-from fastapi import Query
-from pydantic import BaseModel
+from fastapi import HTTPException, Query
+from pydantic import BaseModel, Field
+from typing import Literal
 
 from app.shared.agent_router import make_router, require_models
 from app.shared.db import connect
 
-from .agent import runner
+from .agent import NoCourseMaterial, runner
+from .validation import validate_items
 
 router = make_router("games")
 
 
 class RunIn(BaseModel):
     class_id: int
-    topic: str
-    kind: str = "flashcards"
+    topic: str = Field(min_length=1, max_length=160, pattern=r"\S")
+    kind: Literal["flashcards", "matching", "fill_in"] = "flashcards"
 
+
+class OfflineCreateIn(BaseModel):
+    class_id: int
+    topic: str = Field(min_length=1, max_length=160, pattern=r"\S")
+    kind: Literal["flashcards", "matching", "fill_in"] = "flashcards"
+    items: list[dict[str, str]] = Field(min_length=2, max_length=40)
 
 @router.post("/run")
 def run(body: RunIn):
     require_models("games", "generator", "reviewer")
-    return runner.run({"class_id": body.class_id, "topic": body.topic, "kind": body.kind}, class_id=body.class_id)
+    try:
+        return runner.run({"class_id": body.class_id, "topic": body.topic, "kind": body.kind}, class_id=body.class_id)
+    except NoCourseMaterial as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("/demo")
 def demo(class_id: int = Query(...), topic: str = "Unit 3 cells"):
     """Offline: canned items, keyword 'reviewer', real graph + real approval step."""
     return runner.run({"class_id": class_id, "topic": topic, "kind": "flashcards", "offline": True}, class_id=class_id)
+
+
+@router.post("/activities/offline")
+def create_offline_activity(body: OfflineCreateIn):
+    """Create a teacher-authored flashcard draft without API calls; approval still gates publishing."""
+    try:
+        normalized = validate_items(body.items, body.kind)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    with connect() as conn:
+        if conn.execute("SELECT 1 FROM classes WHERE class_id = ?", (body.class_id,)).fetchone() is None:
+            raise HTTPException(404, "Class not found.")
+    return runner.run({"class_id": body.class_id, "topic": body.topic.strip(), "kind": body.kind,
+                       "offline": True, "supplied_items": normalized}, class_id=body.class_id)
 
 
 @router.get("/activities")

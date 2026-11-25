@@ -40,6 +40,7 @@ function loadStoredSession(): UserSession | null {
         adminToken: data.adminToken,
       };
     }
+    if (data.role === 'TEACHER' && typeof data.teacherToken !== 'string') return null;
     if (data.userId != null) return data as unknown as UserSession;
   } catch {
     // ignore
@@ -603,7 +604,7 @@ const App: React.FC = () => {
         const agentTab = findAgentTab(view);
         if (agentTab && selectedClass) {
           const Panel = agentTab.component;
-          return <Panel classId={selectedClass.class_id} teacherId={session.userId ?? 0} />;
+          return <Panel classId={selectedClass.class_id} teacherId={session.userId ?? 0} teacherToken={session.teacherToken} />;
         }
         return null;
       }

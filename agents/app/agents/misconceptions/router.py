@@ -18,6 +18,16 @@ from .pipeline import (
 router = make_router("misconceptions")
 
 
+@router.post("/games/analyze")
+def analyze_games(class_id: int, assignment_id: int | None = None):
+    """Refresh aggregate practice suggestions without any model or provider call."""
+    from .game_evidence import refresh
+    if assignment_id is not None and assignment_for_analysis(class_id, assignment_id) is None:
+        raise HTTPException(404, "Assignment not found for this class.")
+    signals = refresh(class_id, assignment_id)
+    return {"game_insights_found": len(signals), "signals": signals}
+
+
 @router.get("/assignments")
 def assignments(class_id: int):
     with connect() as conn:
@@ -46,7 +56,7 @@ def run(class_id: int = Query(...), assignment_id: int | None = None):
     except ValueError as exc:
         raise HTTPException(502, str(exc)) from exc
     except (ConnectionError, TimeoutError, HTTPError, ResponseError) as exc:
-        raise HTTPException(503, "Ollama is unavailable. Start Ollama and ensure phi3 is downloaded.") from exc
+        raise HTTPException(503, "Ollama is unavailable. Start Ollama and ensure the configured local model is downloaded.") from exc
 
 
 @router.post("/demo")

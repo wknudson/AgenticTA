@@ -1,7 +1,8 @@
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import { sessionSecret } from './sessionSecret.js';
 
-const ADMIN_JWT_SECRET = process.env.ADMIN_JWT_SECRET || process.env.JWT_SECRET || 'dev-admin-secret-change-me';
+const ADMIN_JWT_SECRET = sessionSecret('ADMIN');
 const ADMIN_JWT_EXPIRES_IN =
   (process.env.ADMIN_JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] | undefined) || '12h';
 
@@ -12,6 +13,12 @@ export interface AdminTokenPayload {
 
 export interface AdminAuthedRequest extends Request {
   adminAuth?: AdminTokenPayload;
+}
+
+export function verifyAdminToken(token: string): AdminTokenPayload {
+  const decoded = jwt.verify(token, ADMIN_JWT_SECRET, { algorithms: ['HS256'] }) as AdminTokenPayload;
+  if (decoded?.role !== 'admin' || !Number.isInteger(decoded.adminId) || decoded.adminId <= 0) throw new Error('Invalid admin token');
+  return { role: 'admin', adminId: decoded.adminId };
 }
 
 export function issueAdminToken(adminId: number): string {
@@ -36,7 +43,7 @@ export function requireAdminAuth(req: AdminAuthedRequest, res: Response, next: N
   }
 
   try {
-    const decoded = jwt.verify(token, ADMIN_JWT_SECRET) as AdminTokenPayload;
+    const decoded = verifyAdminToken(token);
     if (!decoded || decoded.role !== 'admin' || !Number.isFinite(decoded.adminId)) {
       res.status(401).json({ success: false, error: 'Invalid admin auth token' });
       return;

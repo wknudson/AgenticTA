@@ -16,9 +16,16 @@ from typing import Any, Callable
 
 from .db import connect, now_iso
 from .guardrails import required_role
+from .scope import validate_resources
 
 # agent name -> fn(group_id, decisions) that resumes that agent.  Filled by HitlRunner.
 _resumers: dict[str, Callable[[str, list[dict[str, Any]]], dict[str, Any]]] = {}
+_validators: dict[str, Callable[[dict[str, Any], dict[str, Any]], None]] = {}
+
+
+def register_validator(agent: str, fn: Callable[[dict[str, Any], dict[str, Any]], None]) -> None:
+    """Validate a decision before consuming its pending approval."""
+    _validators[agent] = fn
 
 
 def register_resumer(agent: str, fn: Callable[[str, list[dict[str, Any]]], dict[str, Any]]) -> None:
@@ -54,7 +61,7 @@ def list_approvals(*, class_id: int | None = None, status: str | None = "pending
                    agent: str | None = None) -> list[dict[str, Any]]:
     sql, params = "SELECT * FROM approvals WHERE 1 = 1", []
     if class_id is not None:
-        sql += " AND (class_id = ? OR class_id IS NULL)"
+        sql += " AND class_id = ?"
         params.append(class_id)
     if status:
         sql += " AND status = ?"
@@ -103,11 +110,19 @@ def decide(approval_id: int, decision_type: str, *, edited_args: dict[str, Any] 
     else:
         raise ValueError(f"Unknown decision type '{decision_type}'")
 
+    validator = _validators.get(row["agent"])
+    if validator:
+        validator(row, decision)
+    if decision_type != "reject":
+        validate_resources(edited_args if decision_type == "edit" else row["action_args"], row["class_id"])
+
     with connect() as conn:
-        conn.execute(
-            "UPDATE approvals SET status = ?, decision = ?, decided_by = ?, decided_at = ? WHERE approval_id = ?",
+        updated = conn.execute(
+            "UPDATE approvals SET status = ?, decision = ?, decided_by = ?, decided_at = ? WHERE approval_id = ? AND status = 'pending'",
             (status, json.dumps(decision), decided_by, now_iso(), approval_id),
         )
+        if updated.rowcount != 1:
+            raise ValueError("This approval has already been decided.")
         remaining = conn.execute(
             "SELECT COUNT(*) FROM approvals WHERE group_id = ? AND status = 'pending'", (row["group_id"],)
         ).fetchone()[0]

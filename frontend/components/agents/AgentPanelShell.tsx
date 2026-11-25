@@ -29,7 +29,7 @@ const AgentPanelShell: React.FC<Props> = ({ agent, classId, onRunComplete, demoL
   useEffect(() => {
     getAgentsHealth()
       .then((h) => setInfo(h.agents.find((a) => a.name === agent) ?? null))
-      .catch(() => setError('The agents service is not running. Start everything with `npm run dev`.'));
+      .catch((e) => setError(e instanceof Error ? e.message : 'Unable to reach the agents service. Start everything with `npm run dev`.'));
   }, [agent]);
 
   const runDemo = async () => {

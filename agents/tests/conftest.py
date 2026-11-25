@@ -36,6 +36,13 @@ def client():
     from fastapi.testclient import TestClient
 
     from app.main import app
+    from app.shared.auth import Actor, authenticate
 
-    with TestClient(app) as c:
-        yield c
+    # Most existing tests exercise workflows across classes. Security tests replace
+    # this identity dependency; authorization itself is never bypassed.
+    app.dependency_overrides[authenticate] = lambda: Actor("admin", 1)
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        app.dependency_overrides.pop(authenticate, None)

@@ -65,7 +65,7 @@ agents:
     kind: Workflow agent over student data
     pattern: Pipeline (redact -> cluster -> summarize -> suggest)
     models:
-      local:    {provider: ollama,    model: phi3}                   # student chats stay on this machine
+      local:    {provider: ollama,    model: 'qwen2.5:7b'}            # local; evaluated on two small synthetic samples
       baseline: {provider: anthropic, model: claude-haiku-5-5}       # API comparison for the LangSmith eval
 
   tutor:                        # owner: Will
