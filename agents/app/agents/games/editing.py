@@ -415,9 +415,14 @@ def apply_edits(package_id: int, *, questions: list[dict[str, Any]] | None = Non
             items, p = clean_items(act["kind"], list(edit.get("items") or []), act["items"])
             new_items[aid] = items
             problems += p
-        total = sum(len(new_items.get(a["activity_id"], a["items"])) for a in acts)
-        if total < MIN_CARDS:
-            problems.append(f"Keep at least {MIN_CARDS} practice cards across the games (this leaves {total}).")
+        # Only enforce the floor when this edit actually touches card content: a blank "Create it
+        # myself" draft (new_empty_package) legitimately starts at 0 cards across all three games,
+        # and a settings-only edit (e.g. attaching source files before any cards exist) or a
+        # questions-only edit shouldn't be blocked by a count it isn't changing.
+        if activities is not None:
+            total = sum(len(new_items.get(a["activity_id"], a["items"])) for a in acts)
+            if total < MIN_CARDS:
+                problems.append(f"Keep at least {MIN_CARDS} practice cards across the games (this leaves {total}).")
         new_s = None
         if settings:
             new_s, p = clean_settings(json.loads(row["settings_json"]), settings, class_id=current["class_id"])
