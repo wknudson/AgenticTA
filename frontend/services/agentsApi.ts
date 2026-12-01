@@ -199,6 +199,71 @@ export const getUnitPackage = (packageId: number, signal?: AbortSignal) =>
 export const getUnitPackageForAssignment = (assignmentId: number, signal?: AbortSignal) =>
   agentsFetch<UnitPackage>(`/games/unit-package/by-assignment/${assignmentId}`, { signal });
 
+// ---- Standalone practice-game results, per student (Class workspace's student profile).
+// Groups study_activity_responses / game_scores by student instead of the teacher insights
+// endpoint's per-item-across-all-students shape (backend/routes/teacher.ts). Plain facts only;
+// no AI interpretation (that's the Teaching Improvements workspace).
+
+export interface StudentGameActivityResult {
+  activity_id: number;
+  title: string;
+  kind: string;
+  unit: string | null;
+  /** Set when this game belongs to a check-in's unit package, rather than a standalone game. */
+  assignment_id: number | null;
+  created_at: string;
+  items_total: number;
+  items_answered: number;
+  items_mastered: number;
+  items_missed: number;
+  /** items_mastered / items_answered, 0-1; null when the student hasn't answered anything. */
+  accuracy: number | null;
+}
+
+export interface StudentGameScoreResult {
+  assignment_id: number;
+  unit: string | null;
+  points: number;
+  current_streak: number;
+  best_streak: number;
+  answers: number;
+  unlocked_at: string | null;
+  started_at: string;
+  updated_at: string;
+}
+
+export interface StudentGameResults {
+  student_id: number;
+  class_id: number;
+  unit: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  activities: StudentGameActivityResult[];
+  scores: StudentGameScoreResult[];
+}
+
+export interface StudentGameResultsFilters {
+  /** One Library unit (study_activities.unit / assignments.unit). */
+  unit?: string;
+  /** YYYY-MM-DD, inclusive. */
+  startDate?: string;
+  /** YYYY-MM-DD, inclusive. */
+  endDate?: string;
+}
+
+export const getStudentGameResults = (
+  classId: number,
+  studentId: number,
+  filters?: StudentGameResultsFilters,
+  signal?: AbortSignal,
+) => {
+  const q = new URLSearchParams({ class_id: String(classId) });
+  if (filters?.unit) q.set('unit', filters.unit);
+  if (filters?.startDate) q.set('start_date', filters.startDate);
+  if (filters?.endDate) q.set('end_date', filters.endDate);
+  return agentsFetch<StudentGameResults>(`/games/students/${studentId}/results?${q.toString()}`, { signal });
+};
+
 // ---- Before-class briefing (misconceptions agent)
 
 export type CheckinStage = 'not_started' | 'practicing' | 'checkin' | 'complete';
