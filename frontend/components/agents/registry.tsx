@@ -5,13 +5,14 @@
  * ClassTabs.tsx places them around these.
  */
 import React from 'react';
-import { CalendarDays, FolderOpen, Gamepad2, Inbox, Lightbulb, RefreshCw, type LucideIcon } from 'lucide-react';
+import { CalendarDays, FolderOpen, Gamepad2, Inbox, Layers, Lightbulb, RefreshCw, type LucideIcon } from 'lucide-react';
 import ApprovalsInbox from './ApprovalsInbox';
 import GamesPanel from './GamesPanel';
 import InsightsPanel from './InsightsPanel';
 import LibraryPanel from './LibraryPanel';
 import MaterialsPanel from './MaterialsPanel';
 import SchedulerPanel from './SchedulerPanel';
+import ModulesWorkspace from '../modules/ModulesWorkspace';
 
 export interface AgentPanelProps {
   classId: number;
@@ -47,6 +48,10 @@ export const AGENT_TABS: AgentTab[] = [
   {
     view: 'AGENT_SCHEDULER', label: 'Calendar', icon: CalendarDays, component: SchedulerPanel,
     blurb: 'Builds the class calendar from your files and suggests a lesson day for each check-in.',
+  },
+  {
+    view: 'AGENT_MODULES', label: 'Modules', icon: Layers, component: ModulesWorkspace,
+    blurb: 'Prepare one lesson in one place: source materials, practice games, check-in questions and the tutor, reviewed and published together.',
   },
   {
     view: 'AGENT_GAMES', label: 'Games', icon: Gamepad2, component: GamesPanel,
