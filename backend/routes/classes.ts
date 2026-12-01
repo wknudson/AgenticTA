@@ -1,9 +1,8 @@
 import express from 'express';
-import multer from 'multer';
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import { query } from '../db/connection.js';
-import { weeklySignals } from './metricsPayload.js';
+import { CHECKIN_WEEK_SQL, classGradesPayload, weeklySignals } from './metricsPayload.js';
 
 function generateAssignmentLink(): string {
   return crypto.randomBytes(8).toString('hex');
@@ -14,7 +13,6 @@ function generateClassCode(): string {
 }
 
 const router = express.Router();
-const upload = multer({ storage: multer.memoryStorage() });
 
 function normalizeAttemptScoringPolicy(raw: unknown): 'latest' | 'highest' | 'average' {
   const policy = String(raw ?? 'latest').trim().toLowerCase();
@@ -1063,63 +1061,6 @@ router.post('/:classId/assignments', async (req, res) => {
   }
 });
 
-// POST /api/classes/:classId/assignments/pdf — attach PDF to an existing assignment (assignmentId required). Does NOT create assignments.
-router.post('/:classId/assignments/pdf', upload.single('pdf'), async (req, res) => {
-  try {
-    const { classId } = req.params;
-    const { teacherId, assignmentId: existingAssignmentId } = req.body as {
-      teacherId?: string | number;
-      assignmentId?: string | number;
-    };
-
-    const teacherIdNum = teacherId == null ? null : Number(teacherId);
-    if (teacherIdNum == null || Number.isNaN(teacherIdNum)) {
-      return res
-        .status(400)
-        .json({ success: false, error: 'teacherId is required' });
-    }
-
-    const aid = existingAssignmentId != null ? Number(existingAssignmentId) : NaN;
-    if (Number.isNaN(aid) || aid <= 0) {
-      return res
-        .status(400)
-        .json({ success: false, error: 'assignmentId is required to attach a PDF' });
-    }
-
-    if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
-      return res.status(400).json({ success: false, error: 'A pdf file is required (field name: pdf)' });
-    }
-
-    if (req.file.mimetype !== 'application/pdf') {
-      return res.status(400).json({ success: false, error: 'Only application/pdf is supported' });
-    }
-
-    const classCheck = await query(
-      'SELECT class_id FROM classes WHERE class_id = $1 AND teacher_id = $2',
-      [classId, teacherIdNum]
-    );
-    if (classCheck.rows.length === 0) {
-      return res
-        .status(403)
-        .json({ success: false, error: 'You are not allowed to add assignments to this class' });
-    }
-
-    const assignCheck = await query(
-      'SELECT assignment_id FROM assignments WHERE assignment_id = $1 AND class_id = $2',
-      [aid, classId]
-    );
-    if (assignCheck.rows.length === 0) {
-      return res.status(404).json({ success: false, error: 'Assignment not found' });
-    }
-
-    // PDF is accepted and processed (e.g. for AI); not stored permanently in this flow.
-    return res.status(201).json({ success: true, assignmentId: aid });
-  } catch (err) {
-    console.error('Error uploading assignment PDF:', err);
-    res.status(500).json({ success: false, error: 'Failed to upload assignment PDF' });
-  }
-});
-
 // GET /api/classes/assignments/link/:link — look up an assignment by its shareable link token
 router.get('/assignments/link/:link', async (req, res) => {
   try {
@@ -1143,180 +1084,6 @@ router.get('/assignments/link/:link', async (req, res) => {
   }
 });
 
-// POST /api/classes/:classId/assignments/:assignmentId/questions — save questions and options for an assignment
-router.post('/:classId/assignments/:assignmentId/questions', async (req, res) => {
-  try {
-    const { classId, assignmentId } = req.params;
-    const { questions, assignmentMaxPoints } = req.body as {
-      questions?: {
-        questionText: string;
-        questionType?: string;
-        maxPoints?: number;
-        correctAnswer?: string;
-        correctAnswers?: string[];
-        falseAnswers: string[];
-      }[];
-      assignmentMaxPoints?: number;
-    };
-
-    if (!questions || !Array.isArray(questions) || questions.length === 0) {
-      return res
-        .status(400)
-        .json({ success: false, error: 'questions array is required and must not be empty' });
-    }
-
-    const assignmentIdNum = Number(assignmentId);
-    const classIdNum = Number(classId);
-    if (Number.isNaN(assignmentIdNum) || Number.isNaN(classIdNum)) {
-      return res.status(400).json({ success: false, error: 'Invalid assignment or class id' });
-    }
-
-    const assignCheck = await query(
-      'SELECT assignment_id, max_points, mode FROM assignments WHERE assignment_id = $1 AND class_id = $2',
-      [assignmentIdNum, classIdNum]
-    );
-    if (assignCheck.rows.length === 0) {
-      return res.status(404).json({ success: false, error: 'Assignment not found' });
-    }
-    // Saving deletes and re-inserts every question. For a check-in that would cascade-delete
-    // every student's progress (checkin_item_status) and drop the explain rubrics.
-    if ((assignCheck.rows[0] as { mode?: string }).mode === 'checkin') {
-      return res.status(409).json({
-        success: false,
-        error: 'Check-in questions come from the unit package. Draft a new check-in for this unit to change them.',
-      });
-    }
-
-    const assignmentMaxPointsValue =
-      typeof assignmentMaxPoints === 'number' && Number.isFinite(assignmentMaxPoints) && assignmentMaxPoints > 0
-        ? Number(assignmentMaxPoints)
-        : Number((assignCheck.rows[0] as any).max_points ?? 100);
-
-    const questionTypeMap: Record<string, string> = {
-      select_all_that_apply: 'select_all_that_apply',
-      multiple_choice: 'multiple_choice',
-      true_false: 'true_false',
-      short_answer: 'short_answer',
-    };
-    const providedPoints = questions.map((q) => Number(q.maxPoints));
-    const hasAllPointValues = providedPoints.every((n) => Number.isFinite(n) && n > 0);
-    const normalizedQuestionPoints = hasAllPointValues
-      ? providedPoints
-      : (() => {
-          const count = Math.max(1, questions.length);
-          const even = Number((assignmentMaxPointsValue / count).toFixed(2));
-          const arr = new Array(count).fill(even);
-          const sum = Number((arr.reduce((s, n) => s + n, 0)).toFixed(2));
-          arr[count - 1] = Number((arr[count - 1] + (assignmentMaxPointsValue - sum)).toFixed(2));
-          return arr;
-        })();
-    const totalQuestionPoints = Number(
-      normalizedQuestionPoints.reduce((s, n) => s + Number(n || 0), 0).toFixed(2)
-    );
-    if (Math.abs(totalQuestionPoints - assignmentMaxPointsValue) > 0.01) {
-      return res.status(400).json({
-        success: false,
-        error: `Question point total (${totalQuestionPoints}) must equal assignment max points (${assignmentMaxPointsValue}).`,
-      });
-    }
-
-    await query('BEGIN');
-    try {
-      await query(`UPDATE assignments SET max_points = $1 WHERE assignment_id = $2 AND class_id = $3`, [
-        assignmentMaxPointsValue,
-        assignmentIdNum,
-        classIdNum,
-      ]);
-      await query(
-        `DELETE FROM assignment_question_options
-         WHERE question_id IN (
-           SELECT question_id FROM assignment_questions WHERE assignment_id = $1
-         )`,
-        [assignmentIdNum]
-      );
-      await query('DELETE FROM assignment_questions WHERE assignment_id = $1', [assignmentIdNum]);
-
-      for (let i = 0; i < questions.length; i++) {
-        const q = questions[i];
-        const questionText = q?.questionText?.trim();
-        const typeRaw = q?.questionType ?? 'multiple_choice';
-        const questionType = questionTypeMap[typeRaw] ?? 'multiple_choice';
-        const correctAnswers = Array.isArray(q?.correctAnswers) ? q.correctAnswers.filter((c) => c != null && String(c).trim() !== '') : [];
-        const correctAnswerSingle = q?.correctAnswer != null ? String(q.correctAnswer).trim() : '';
-        const falseAnswers = Array.isArray(q?.falseAnswers) ? q.falseAnswers : [];
-        const questionMaxPoints = Number(normalizedQuestionPoints[i]);
-
-        if (!questionText) continue;
-
-        const insertQ = await query(
-          `INSERT INTO assignment_questions (assignment_id, sort_order, question_text, question_type, max_points, correct_answer)
-           VALUES ($1, $2, $3, $4, $5, NULL)
-           RETURNING question_id`,
-          [assignmentIdNum, i + 1, questionText, questionType, questionMaxPoints]
-        );
-        const questionId = (insertQ.rows[0] as { question_id: number }).question_id;
-
-        const correctOptionIds: number[] = [];
-        if (questionType === 'select_all_that_apply' && correctAnswers.length > 0) {
-          for (const text of correctAnswers) {
-            const ins = await query(
-              `INSERT INTO assignment_question_options (question_id, option_text, is_correct)
-               VALUES ($1, $2, 1)
-               RETURNING option_id`,
-              [questionId, text]
-            );
-            correctOptionIds.push((ins.rows[0] as { option_id: number }).option_id);
-          }
-          for (const fa of falseAnswers) {
-            if (fa != null && String(fa).trim() !== '') {
-              await query(
-                `INSERT INTO assignment_question_options (question_id, option_text, is_correct)
-                 VALUES ($1, $2, 0)`,
-                [questionId, String(fa).trim()]
-              );
-            }
-          }
-          await query(
-            'UPDATE assignment_questions SET correct_answer = $1 WHERE question_id = $2',
-            [correctOptionIds.join(','), questionId]
-          );
-        } else {
-          const insertCorrect = await query(
-            `INSERT INTO assignment_question_options (question_id, option_text, is_correct)
-             VALUES ($1, $2, 1)
-             RETURNING option_id`,
-            [questionId, correctAnswerSingle || '']
-          );
-          const correctOptionId = (insertCorrect.rows[0] as { option_id: number }).option_id;
-          await query(
-            'UPDATE assignment_questions SET correct_answer = $1 WHERE question_id = $2',
-            [String(correctOptionId), questionId]
-          );
-          for (const fa of falseAnswers) {
-            if (fa != null && String(fa).trim() !== '') {
-              await query(
-                `INSERT INTO assignment_question_options (question_id, option_text, is_correct)
-                 VALUES ($1, $2, 0)`,
-                [questionId, String(fa).trim()]
-              );
-            }
-          }
-        }
-      }
-
-      await query('COMMIT');
-    } catch (txErr) {
-      await query('ROLLBACK');
-      throw txErr;
-    }
-
-    return res.status(201).json({ success: true });
-  } catch (err) {
-    console.error('Error saving assignment questions:', err);
-    res.status(500).json({ success: false, error: 'Failed to save questions' });
-  }
-});
-
 // GET /api/classes/:classId/grades — all assignments with student grades for a class
 router.get('/:classId/grades', async (req, res) => {
   try {
@@ -1324,104 +1091,7 @@ router.get('/:classId/grades', async (req, res) => {
     if (!Number.isFinite(classId)) {
       return res.status(400).json({ success: false, error: 'Invalid class id' });
     }
-
-    // Fetch all assignments for the class
-    const assignmentsResult = await query(
-      `SELECT assignment_id, assignment_name, description, ai_params, type, max_points, due_date, allowed_submissions,
-              COALESCE(keep_type, attempt_scoring_policy) AS keep_type, mode, unit
-       FROM assignments
-       WHERE class_id = $1
-       ORDER BY due_date ASC NULLS LAST`,
-      [classId]
-    );
-
-    // Fetch all enrolled students
-    const studentsResult = await query(
-      `SELECT s.student_id, s.first_name, s.last_name
-       FROM student_classes sc
-       JOIN students s ON s.student_id = sc.student_id
-       WHERE sc.class_id = $1 AND LOWER(TRIM(sc.status)) = 'active'
-       ORDER BY s.last_name ASC, s.first_name ASC`,
-      [classId]
-    );
-
-    // Fetch all grades for assignments in this class. Learning signals (practice_mastery,
-    // first_try_accuracy, fixed_with_help) are NULL for legacy graded assignments.
-    const gradesResult = await query(
-      `SELECT sg.student_id, sg.assignment_id, sg.points_earned, sg.percentage,
-              sg.letter_grade, sg.submission_date, sg.understanding_score,
-              sg.practice_mastery, sg.first_try_accuracy, sg.fixed_with_help
-       FROM student_grades sg
-       JOIN assignments a ON a.assignment_id = sg.assignment_id
-       WHERE a.class_id = $1`,
-      [classId]
-    );
-
-    // Index grades by assignment_id -> student_id
-    const gradeMap = new Map<number, Map<number, any>>();
-    for (const g of gradesResult.rows as any[]) {
-      if (!gradeMap.has(g.assignment_id)) {
-        gradeMap.set(g.assignment_id, new Map());
-      }
-      gradeMap.get(g.assignment_id)!.set(g.student_id, g);
-    }
-
-    const students = (studentsResult.rows as any[]).map((s) => ({
-      studentId: s.student_id,
-      firstName: s.first_name,
-      lastName: s.last_name,
-    }));
-
-    const assignments = (assignmentsResult.rows as any[]).map((a) => {
-      const assignGrades = gradeMap.get(a.assignment_id);
-      const studentGrades = students.map((s) => {
-        const grade = assignGrades?.get(s.studentId);
-        return {
-          studentId: s.studentId,
-          firstName: s.firstName,
-          lastName: s.lastName,
-          submitted: !!grade,
-          pointsEarned: grade?.points_earned ?? null,
-          percentage: grade?.percentage ?? null,
-          letterGrade: grade?.letter_grade ?? null,
-          submissionDate: grade?.submission_date ?? null,
-          understandingScore: grade?.understanding_score ?? null,
-          practiceMastery: grade?.practice_mastery ?? null,
-          firstTryAccuracy: grade?.first_try_accuracy ?? null,
-          fixedWithHelp: grade?.fixed_with_help ?? null,
-        };
-      });
-      const submitted = studentGrades.filter((s) => s.submitted);
-      const avg = (values: Array<number | null>) => {
-        const nums = values.filter((v): v is number => v != null);
-        if (nums.length === 0) return null;
-        return nums.reduce((sum, v) => sum + v, 0) / nums.length;
-      };
-      return {
-        assignmentId: a.assignment_id,
-        assignmentName: a.assignment_name,
-        description: a.description,
-        aiParams: a.ai_params,
-        type: a.type,
-        mode: a.mode === 'checkin' ? 'checkin' : 'graded',
-        unit: a.unit ?? null,
-        maxPoints: a.max_points,
-        dueDate: a.due_date,
-        allowedSubmissions: a.allowed_submissions,
-        attemptScoringPolicy: a.keep_type,
-        averages: {
-          // percentage: the score on graded work, completion on check-ins
-          accuracy: avg(submitted.map((s) => s.percentage)),
-          understanding: avg(submitted.map((s) => s.understandingScore)),
-          practiceMastery: avg(submitted.map((s) => s.practiceMastery)),
-          firstTryAccuracy: avg(submitted.map((s) => s.firstTryAccuracy)),
-          fixedWithHelp: avg(submitted.map((s) => s.fixedWithHelp)),
-        },
-        students: studentGrades,
-      };
-    });
-
-    return res.json({ success: true, assignments });
+    return res.json({ success: true, assignments: await classGradesPayload(classId) });
   } catch (err) {
     console.error('Error fetching class grades:', err);
     return res.status(500).json({ success: false, error: 'Failed to fetch grades' });
@@ -1446,16 +1116,16 @@ router.get('/:classId/metrics/students', async (req, res) => {
     );
 
     const metricsRes = await query(
-      `SELECT student_id, accuracy_score, understanding_score, practice_score, first_try_accuracy, fixed_with_help
+      `SELECT student_id, understanding_score, practice_score, first_try_accuracy, fixed_with_help
        FROM (
-         SELECT sm.student_id, sm.accuracy_score, sm.understanding_score,
+         SELECT sm.student_id, sm.understanding_score,
            sm.practice_score, sm.first_try_accuracy, sm.fixed_with_help,
            ROW_NUMBER() OVER (
              PARTITION BY sm.student_id
              ORDER BY sm.week_start_date DESC NULLS LAST, sm.week_number DESC
            ) AS rn
          FROM student_metrics sm
-         WHERE sm.class_id = $1
+         WHERE sm.class_id = $1 AND ${CHECKIN_WEEK_SQL}
        ) latest
        WHERE rn = 1
        ORDER BY student_id`,
@@ -1511,14 +1181,14 @@ router.get('/:classId/metrics/students/:studentId', async (req, res) => {
          sm.week_start_date,
          sm.week_end_date,
          sm.week_number,
-         sm.accuracy_score,
-         sm.understanding_score,
+                  sm.understanding_score,
          sm.practice_score,
          sm.first_try_accuracy,
          sm.fixed_with_help
        FROM student_metrics sm
        WHERE sm.student_id = $1
          AND sm.class_id = $2
+         AND ${CHECKIN_WEEK_SQL}
        ORDER BY sm.week_start_date DESC NULLS LAST, sm.week_number DESC
        LIMIT 8`,
       [studentId, classId]
@@ -1560,15 +1230,14 @@ router.get('/:classId/metrics/class-averages', async (req, res) => {
          sm.week_start_date,
          sm.week_end_date,
          sm.week_number,
-         AVG(sm.accuracy_score) AS accuracy_score,
-         AVG(sm.understanding_score) AS understanding_score,
+                  AVG(sm.understanding_score) AS understanding_score,
          AVG(sm.practice_score) AS practice_score,
          AVG(sm.first_try_accuracy) AS first_try_accuracy,
          AVG(sm.fixed_with_help) AS fixed_with_help
        FROM student_metrics sm
        INNER JOIN student_classes sc
          ON sc.student_id = sm.student_id AND sc.class_id = sm.class_id
-       WHERE sm.class_id = $1 AND LOWER(TRIM(sc.status)) = 'active'
+       WHERE sm.class_id = $1 AND LOWER(TRIM(sc.status)) = 'active' AND ${CHECKIN_WEEK_SQL}
        GROUP BY sm.week_start_date, sm.week_end_date, sm.week_number
        ORDER BY sm.week_start_date DESC NULLS LAST, sm.week_number DESC
        LIMIT 8`,

@@ -1,64 +1,65 @@
 /**
- * The class tab bar: five groups in a primary row, and the selected group's pages in a
- * secondary row. View names (ViewState) are unchanged; this only groups them.
+ * The class tab bar: one row, one tab per page (and per agent), in this order:
  *
- *   Assignments | Plan (Library, Scheduler, Update materials, Study games)
- *   | Class (Class Info, Grades, Metrics) | Insights | Approvals (live pending count)
+ *   Home | Library | Calendar | Check-ins | Insights | Materials | Approvals (live pending count)
+ *   | Class (sub-tabs: Students, Grades, Metrics)
  *
- * Agent panels pick their group in components/agents/registry.tsx (default: Plan).
+ * Agent tabs come from components/agents/registry.tsx; Check-ins slots in after Calendar.
+ * On phones the row scrolls sideways (icon over label), so no tab is hidden.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ClipboardList, Inbox, Layers, Lightbulb, Users, type LucideIcon } from 'lucide-react';
+import { ClipboardCheck, House, Users, type LucideIcon } from 'lucide-react';
 import type { ViewState } from '../types';
-import { AGENT_TABS, type AgentTabGroup } from './agents/registry';
+import { AGENT_TABS } from './agents/registry';
 import { countPendingApprovals } from '../services/classOverviewApi';
-
-type GroupId = 'assignments' | 'plan' | 'class' | 'insights' | 'approvals';
 
 interface SubTab {
   view: ViewState;
   label: string;
 }
 
-interface TabGroup {
-  id: GroupId;
+interface ClassTab {
+  id: string;
   label: string;
   icon: LucideIcon;
+  /** The first is where the tab opens; more than one shows a second row (Class only). */
   tabs: SubTab[];
-  /** Other views that keep this group highlighted (e.g. an assignment's detail page). */
+  /** Other views that keep this tab highlighted (e.g. a check-in's page). */
   alsoActiveFor?: ViewState[];
 }
 
-const agentTabs = (group: AgentTabGroup): SubTab[] =>
-  AGENT_TABS.filter((t) => (t.group ?? 'plan') === group).map((t) => ({ view: t.view, label: t.label }));
+const agentTab = (view: string): ClassTab[] =>
+  AGENT_TABS.filter((t) => t.view === view).map((t) => ({
+    id: t.view, label: t.label, icon: t.icon, tabs: [{ view: t.view, label: t.label }],
+  }));
 
-const ALL_GROUPS: TabGroup[] = [
+const BEFORE_CHECKINS = ['AGENT_LIBRARY', 'AGENT_SCHEDULER'];
+
+export const CLASS_TABS: ClassTab[] = [
+  { id: 'home', label: 'Home', icon: House, tabs: [{ view: 'HOME', label: 'Home' }] },
+  ...BEFORE_CHECKINS.flatMap(agentTab),
   {
-    id: 'assignments',
-    label: 'Assignments',
-    icon: ClipboardList,
-    tabs: [{ view: 'ASSIGNMENT_LIST', label: 'Assignments' }],
-    alsoActiveFor: ['ASSIGNMENT_EDIT', 'ASSIGNMENT_VIEW', 'ASSIGNMENT_CREATE_SUCCESS', 'CHECKIN_NEW', 'VIEW_AS_STUDENT'],
+    id: 'checkins',
+    label: 'Check-ins',
+    icon: ClipboardCheck,
+    tabs: [{ view: 'CHECKINS', label: 'Check-ins' }],
+    alsoActiveFor: ['CHECKIN_NEW', 'ASSIGNMENT_VIEW'],
   },
-  { id: 'plan', label: 'Plan', icon: Layers, tabs: agentTabs('plan') },
+  ...AGENT_TABS.filter((t) => !BEFORE_CHECKINS.includes(t.view)).flatMap((t) => agentTab(t.view)),
   {
     id: 'class',
     label: 'Class',
     icon: Users,
     tabs: [
-      { view: 'CLASS_INFO', label: 'Class Info' },
+      { view: 'CLASS_INFO', label: 'Students' },
       { view: 'GRADES', label: 'Grades' },
       { view: 'METRICS', label: 'Metrics' },
     ],
   },
-  { id: 'insights', label: 'Insights', icon: Lightbulb, tabs: agentTabs('insights') },
-  { id: 'approvals', label: 'Approvals', icon: Inbox, tabs: agentTabs('approvals') },
 ];
 
-export const CLASS_TAB_GROUPS: TabGroup[] = ALL_GROUPS.filter((g) => g.tabs.length > 0);
-
-export function groupForView(view: ViewState): TabGroup | undefined {
-  return CLASS_TAB_GROUPS.find((g) => g.tabs.some((t) => t.view === view) || g.alsoActiveFor?.includes(view));
+export function tabForView(view: ViewState): ClassTab | undefined {
+  return CLASS_TABS.find((g) => g.tabs.some((t) => t.view === view) || g.alsoActiveFor?.includes(view));
 }
 
 const POLL_MS = 30_000;
@@ -109,31 +110,38 @@ const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-[#
 
 const ClassTabs: React.FC<ClassTabsProps> = ({ classId, currentView, onViewChange }) => {
   const pending = usePendingApprovals(classId, currentView);
-  const active = groupForView(currentView);
-  // Clicking a group goes back to the page you last had open in it (first page by default).
-  const lastPage = useRef<Partial<Record<GroupId, ViewState>>>({});
+  const active = tabForView(currentView);
+  // Clicking Class goes back to the sub-page you last had open in it (Students by default).
+  const lastPage = useRef<Record<string, ViewState>>({});
   useEffect(() => {
     if (active && active.tabs.some((t) => t.view === currentView)) lastPage.current[active.id] = currentView;
   }, [active, currentView]);
+
+  // Phones: keep the active tab in view when the row scrolls.
+  const activeRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    activeRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [active?.id]);
 
   const badgeText = (n: number) => (n > 99 ? '99+' : String(n));
 
   return (
     <div className="bg-gray-50 border-b border-gray-100">
-      <nav aria-label="Class sections" className="px-4 sm:px-6 lg:px-8 pt-2 pb-2">
-        {/* Phones: all five groups share one row (icon over a short label), sized to their labels. */}
-        <ul className="flex gap-0.5 sm:flex-wrap sm:gap-1">
-          {CLASS_TAB_GROUPS.map((g) => {
+      <nav aria-label="Class sections" className="pt-2 pb-2">
+        {/* One row. Phones: it scrolls sideways, icon over label; nothing is hidden. */}
+        <ul className="flex gap-0.5 overflow-x-auto overscroll-x-contain px-4 sm:px-6 lg:px-8 sm:gap-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {CLASS_TABS.map((g) => {
             const isActive = active?.id === g.id;
             const Icon = g.icon;
-            const badge = g.id === 'approvals' && pending ? pending : 0;
+            const badge = g.id === 'AGENT_APPROVALS' && pending ? pending : 0;
             return (
-              <li key={g.id} className="flex-auto sm:flex-none">
+              <li key={g.id} className="shrink-0">
                 <button
                   type="button"
+                  ref={isActive ? activeRef : undefined}
                   onClick={() => onViewChange(lastPage.current[g.id] ?? g.tabs[0].view)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`w-full flex flex-col items-center gap-0.5 rounded-lg border px-1.5 py-1.5 text-[11px] leading-tight font-medium transition-colors sm:w-auto sm:flex-row sm:gap-2 sm:px-4 sm:py-2 sm:text-sm ${focusRing} ${
+                  className={`flex flex-col items-center gap-0.5 rounded-lg border min-w-[3.75rem] px-2 py-1.5 text-[11px] leading-tight font-medium transition-colors sm:min-w-0 sm:flex-row sm:gap-2 sm:px-4 sm:py-2 sm:text-sm ${focusRing} ${
                     isActive
                       ? 'bg-white text-black shadow-sm border-gray-200'
                       : 'border-transparent text-gray-600 hover:text-black hover:bg-white/70'

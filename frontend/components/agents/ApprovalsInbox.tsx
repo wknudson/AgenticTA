@@ -2,6 +2,26 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Approval, decideApproval, listApprovals } from '../../services/agentsApi';
 import PublishPreview from './calendar/PublishPreview';
 import PackagePreview, { type PackagePreviewHandle } from '../checkin/PackagePreview';
+import { AGENT_INTROS } from './AgentPanelShell';
+
+/** Teacher-facing names for agent actions; anything not listed becomes sentence case. */
+const ACTION_LABELS: Record<string, string> = {
+  publish_unit_package: 'New check-in',
+  publish_calendar: 'Publish calendar events',
+};
+
+const actionLabel = (name: string): string => {
+  if (ACTION_LABELS[name]) return ACTION_LABELS[name];
+  const words = name.replace(/[_-]+/g, ' ').trim().toLowerCase();
+  return words ? words[0].toUpperCase() + words.slice(1) : name;
+};
+
+const STATUS_LABELS: Record<Approval['status'], string> = {
+  pending: 'Pending',
+  approved: 'Approved',
+  edited: 'Edited and approved',
+  rejected: 'Rejected',
+};
 
 /**
  * The teacher's Approvals inbox (Module 10: HITL approval dashboard).
@@ -70,15 +90,20 @@ const ApprovalsInbox: React.FC<{ classId: number }> = ({ classId }) => {
       </div>
       {error && <p className="text-sm text-red-700">{error}</p>}
       {items.length === 0 && <p className="text-sm text-gray-600">Nothing is waiting for you.</p>}
-      {items.map((a) => (
+      {items.map((a) => {
+        const editingThis = editing[a.approval_id] !== undefined;
+        const rawRequest = (
+          <pre className="mt-1 bg-gray-50 border border-gray-200 rounded-lg p-3 overflow-x-auto">{JSON.stringify(a.action_args, null, 2)}</pre>
+        );
+        return (
         <div key={a.approval_id} className="bg-white rounded-xl border border-gray-200 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className="text-xs uppercase tracking-wide text-gray-500">{a.agent}</span>
-              <h2 className="font-medium text-gray-900">{a.description || a.action_name}</h2>
+              <span className="text-xs uppercase tracking-wide text-gray-500">{AGENT_INTROS[a.agent]?.title ?? a.agent}</span>
+              <h2 className="font-medium text-gray-900">{a.description || actionLabel(a.action_name)}</h2>
               <p className="text-xs text-gray-500">
-                {a.action_name} · needs {a.required_role} · {new Date(a.created_at).toLocaleString()}
-                {a.status !== 'pending' && ` · ${a.status}`}
+                {actionLabel(a.action_name)} · {new Date(a.created_at).toLocaleString()}
+                {a.status !== 'pending' && ` · ${STATUS_LABELS[a.status] ?? a.status}`}
               </p>
             </div>
             {a.status === 'pending' && (
@@ -89,18 +114,11 @@ const ApprovalsInbox: React.FC<{ classId: number }> = ({ classId }) => {
                     {unsaved[a.approval_id] ? 'Save and approve' : 'Approve'}
                   </button>
                 )}
-                {a.allowed_decisions.includes('edit') && (
-                  editing[a.approval_id] === undefined ? (
-                    <button type="button" onClick={() => setEditing((s) => ({ ...s, [a.approval_id]: JSON.stringify(a.action_args, null, 2) }))}
-                      className="px-3 py-1.5 text-sm rounded-lg border border-gray-300 hover:bg-gray-50">
-                      Edit
-                    </button>
-                  ) : (
-                    <button type="button" disabled={busy === a.approval_id} onClick={() => decide(a, 'edit')}
-                      className="px-3 py-1.5 text-sm rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">
-                      Save edit &amp; approve
-                    </button>
-                  )
+                {editingThis && (
+                  <button type="button" disabled={busy === a.approval_id} onClick={() => decide(a, 'edit')}
+                    className="px-3 py-1.5 text-sm rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">
+                    Save edit &amp; approve
+                  </button>
                 )}
                 {a.allowed_decisions.includes('reject') && (
                   <button type="button" disabled={busy === a.approval_id} onClick={() => decide(a, 'reject')}
@@ -111,41 +129,48 @@ const ApprovalsInbox: React.FC<{ classId: number }> = ({ classId }) => {
               </div>
             )}
           </div>
-          {editing[a.approval_id] !== undefined ? (
-            <textarea
-              value={editing[a.approval_id]}
-              onChange={(e) => setEditing((s) => ({ ...s, [a.approval_id]: e.target.value }))}
-              rows={8}
-              className="mt-3 w-full font-mono text-xs border border-gray-300 rounded-lg p-2"
-            />
-          ) : a.action_name === 'publish_calendar' && Array.isArray(a.action_args.event_ids) ? (
-            <>
-              <PublishPreview classId={classId} eventIds={a.action_args.event_ids as number[]} />
-              <details className="mt-2 text-xs text-gray-500">
-                <summary className="cursor-pointer">Raw request</summary>
-                <pre className="mt-1 bg-gray-50 border border-gray-200 rounded-lg p-3 overflow-x-auto">{JSON.stringify(a.action_args, null, 2)}</pre>
-              </details>
-            </>
+          {a.action_name === 'publish_calendar' && Array.isArray(a.action_args.event_ids) ? (
+            <PublishPreview classId={classId} eventIds={a.action_args.event_ids as number[]} />
           ) : a.action_name === 'publish_unit_package' && Number(a.action_args.package_id) > 0 ? (
-            <>
-              <PackagePreview
-                packageId={Number(a.action_args.package_id)}
-                editable={a.status === 'pending'}
-                ref={(h: PackagePreviewHandle | null) => { packagePreviews.current[a.approval_id] = h; }}
-                onDirtyChange={(d: boolean) => setUnsaved((s) => (s[a.approval_id] === d ? s : { ...s, [a.approval_id]: d }))}
+            <PackagePreview
+              packageId={Number(a.action_args.package_id)}
+              editable={a.status === 'pending'}
+              ref={(h: PackagePreviewHandle | null) => { packagePreviews.current[a.approval_id] = h; }}
+              onDirtyChange={(d: boolean) => setUnsaved((s) => (s[a.approval_id] === d ? s : { ...s, [a.approval_id]: d }))}
+            />
+          ) : null}
+          <details className="mt-2 text-xs text-gray-500" open={editingThis || undefined}>
+            <summary className="cursor-pointer">Details</summary>
+            <p className="mt-1">
+              Action: <code>{a.action_name}</code> · needs {a.required_role}
+            </p>
+            {editingThis ? (
+              <textarea
+                value={editing[a.approval_id]}
+                onChange={(e) => setEditing((s) => ({ ...s, [a.approval_id]: e.target.value }))}
+                rows={8}
+                className="mt-2 w-full font-mono text-xs border border-gray-300 rounded-lg p-2 text-gray-800"
               />
-              <details className="mt-2 text-xs text-gray-500">
-                <summary className="cursor-pointer">Raw request</summary>
-                <pre className="mt-1 bg-gray-50 border border-gray-200 rounded-lg p-3 overflow-x-auto">{JSON.stringify(a.action_args, null, 2)}</pre>
-              </details>
-            </>
-          ) : (
-            <pre className="mt-3 text-xs bg-gray-50 border border-gray-200 rounded-lg p-3 overflow-x-auto">
-              {JSON.stringify(a.action_args, null, 2)}
-            </pre>
-          )}
+            ) : (
+              rawRequest
+            )}
+            {a.status === 'pending' && a.allowed_decisions.includes('edit') && (
+              editingThis ? (
+                <button type="button" onClick={() => setEditing(({ [a.approval_id]: _, ...rest }) => rest)}
+                  className="mt-2 px-2 py-1 rounded-lg border border-gray-300 hover:bg-gray-50">
+                  Cancel edit
+                </button>
+              ) : (
+                <button type="button" onClick={() => setEditing((s) => ({ ...s, [a.approval_id]: JSON.stringify(a.action_args, null, 2) }))}
+                  className="mt-2 px-2 py-1 rounded-lg border border-gray-300 hover:bg-gray-50">
+                  Edit the raw request
+                </button>
+              )
+            )}
+          </details>
         </div>
-      ))}
+        );
+      })}
       {lastResult && (
         <details className="text-xs text-gray-700">
           <summary className="cursor-pointer">Agent response after the last decision</summary>
