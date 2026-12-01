@@ -4,8 +4,12 @@
  *   Home | Class | Modules | Teaching Improvements | Library | Calendar
  *
  * This supersedes the old row in components/ClassTabs.tsx (Home | Library | Calendar | Check-ins
- * | Games | Insights | Materials | Approvals | Class). "Class" keeps the old Students / Grades /
- * Metrics pages as sub-tabs underneath it, the same way ClassTabs.tsx did.
+ * | Games | Insights | Materials | Approvals | Class). INTEGRATION NOTE: "Class" was built here
+ * assuming it would keep the old Students / Grades / Metrics sub-tabs, same as ClassTabs.tsx — but
+ * the Class-workspace team (components/class/ClassWorkspace.tsx, view AGENT_CLASS) consolidated
+ * those three into one single workspace instead, same pattern as Modules/Teaching Improvements.
+ * The integration pass pointed "Class" at AGENT_CLASS (single tab, no sub-tabs) to match, since a
+ * single consolidated workspace per nav item is the chosen final shape everywhere else.
  *
  * There is no standalone "Approvals" item any more. Pending-review counts instead show as a
  * small badge on whichever item now owns that review queue:
@@ -15,20 +19,16 @@
  * Pass those counts in via the `badges` prop (keyed by nav item id) — this component has no
  * opinion on where the numbers come from.
  *
- * View-constant / integration contract (read before wiring this into App.tsx):
- *   - 'HOME' and 'CLASS_INFO' / 'GRADES' / 'METRICS' already exist in ../../types.ts and are
- *     reused as-is for Home and Class.
- *   - 'AGENT_LIBRARY' and 'AGENT_SCHEDULER' already exist (components/agents/registry.tsx) and
- *     are reused as-is for Library and Calendar.
- *   - 'AGENT_MODULES' and 'AGENT_TEACHING_IMPROVEMENTS' are NEW view constants this consolidation
- *     needs. They are not yet added to AGENT_TABS in registry.tsx (that's for the integration
- *     pass once the Modules and Teaching Improvements panels exist) but they already typecheck
- *     against ViewState, since it accepts any `AGENT_${string}` literal.
- * See README.md in this folder for the full rationale and the expected top-level component
- * signature for each new workspace.
+ * View-constant / integration contract:
+ *   - 'HOME' already existed in ../../types.ts and is reused as-is for Home.
+ *   - 'AGENT_CLASS', 'AGENT_LIBRARY' and 'AGENT_SCHEDULER' are registered in
+ *     components/agents/registry.tsx's AGENT_TABS and reused as-is for Class, Library and
+ *     Calendar.
+ *   - 'AGENT_MODULES' and 'AGENT_TEACHING_IMPROVEMENTS' are also registered in AGENT_TABS
+ *     (ModulesWorkspace / ImprovementsWorkspace).
+ * See README.md in this folder for the original rationale.
  *
- * NOTE: not wired into App.tsx yet. A later integration pass swaps ClassTabs for this component
- * once every workspace team's panel lands; until then this is a self-contained shell.
+ * Wired into Layout.tsx (replacing ClassTabs) as of the nav-consolidation integration pass.
  */
 import React, { useEffect, useRef } from 'react';
 import { CalendarDays, FolderOpen, House, LayoutGrid, TrendingUp, Users, type LucideIcon } from 'lucide-react';
@@ -54,11 +54,7 @@ export const TEACHER_NAV_ITEMS: TeacherNavItem[] = [
   { id: 'home', label: 'Home', icon: House, tabs: [{ view: 'HOME', label: 'Home' }] },
   {
     id: 'class', label: 'Class', icon: Users,
-    tabs: [
-      { view: 'CLASS_INFO', label: 'Students' },
-      { view: 'GRADES', label: 'Grades' },
-      { view: 'METRICS', label: 'Metrics' },
-    ],
+    tabs: [{ view: 'AGENT_CLASS', label: 'Class' }],
   },
   { id: 'modules', label: 'Modules', icon: LayoutGrid, tabs: [{ view: 'AGENT_MODULES', label: 'Modules' }] },
   {

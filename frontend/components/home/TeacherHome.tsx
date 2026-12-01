@@ -150,7 +150,7 @@ const TeacherHome: React.FC<TeacherHomeProps> = ({ classId, className, onNavigat
   const nextDue = next?.due_date ?? null;
   const workspaces: Array<{ view: ViewState; label: string; icon: LucideIcon; blurb: string; status: string | null }> = [
     {
-      view: 'CLASS_INFO', label: 'Class', icon: Users,
+      view: 'AGENT_CLASS', label: 'Class', icon: Users,
       blurb: 'Your roster, grades and class-wide metrics in one place.',
       status: null,
     },

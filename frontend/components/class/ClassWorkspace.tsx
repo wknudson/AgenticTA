@@ -22,7 +22,7 @@ import { fetchClassMetricStudents, type ClassMetricStudentSummary } from '../../
 
 type Section = 'roster' | 'performance';
 
-const ClassWorkspace: React.FC<AgentPanelProps> = ({ classId, teacherId }) => {
+const ClassWorkspace: React.FC<AgentPanelProps> = ({ classId, teacherId, onNavigateView }) => {
   const [section, setSection] = useState<Section>('roster');
   const [students, setStudents] = useState<ClassMetricStudentSummary[]>([]);
   const [studentsError, setStudentsError] = useState<string | null>(null);
@@ -55,7 +55,20 @@ const ClassWorkspace: React.FC<AgentPanelProps> = ({ classId, teacherId }) => {
   return (
     <div className="space-y-6 animate-fadeIn">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-4xl font-bold text-black">Class</h2>
+        <div className="flex items-center gap-3">
+          <h2 className="text-4xl font-bold text-black">Class</h2>
+          {onNavigateView && (
+            // Rename/change subject-period-room, or delete the class: not rebuilt into this
+            // workspace (see README.md point 4), so this links out to the existing editor.
+            <button
+              type="button"
+              onClick={() => onNavigateView('CLASS_INFO')}
+              className="text-sm font-medium text-gray-500 hover:text-black underline underline-offset-2"
+            >
+              Class settings
+            </button>
+          )}
+        </div>
         <nav className="flex gap-1 rounded-full bg-gray-100 p-1" aria-label="Class workspace sections">
           {([
             { id: 'roster' as const, label: 'Roster' },
