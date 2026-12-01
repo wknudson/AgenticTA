@@ -102,8 +102,11 @@ def _activities(conn: sqlite3.Connection, package_id: int) -> list[dict[str, Any
             for r in rows]
 
 
-def _material(class_id: int, unit: str) -> str:
-    return pkg.material_text(pkg.unit_sources(class_id, unit)[0])
+def _material(class_id: int, unit: str, settings: dict[str, Any] | None = None) -> str:
+    """Specific Library files (settings['source_file_ids']) when the draft was built that way,
+    else the whole unit -- same lookup package.resolve_sources uses elsewhere."""
+    sources, _ = pkg.resolve_sources(class_id, settings or {}, unit)
+    return pkg.material_text(sources)
 
 
 # ---------------------------------------------------------------- hard rules
@@ -258,6 +261,18 @@ def clean_settings(current: dict[str, Any], edits: dict[str, Any]) -> tuple[dict
             p.append("Settings: the mastery threshold must be between 1% and 100%.")
         else:
             s["mastery_threshold"] = float(v)
+    if "learning_goal" in edits:
+        t = _text(edits["learning_goal"])
+        if len(t) > 2000:
+            p.append("Settings: the learning goal is too long (max 2000 characters).")
+        else:
+            s["learning_goal"] = t
+    if "tutor_instructions" in edits:
+        t = _text(edits["tutor_instructions"])
+        if len(t) > 4000:
+            p.append("Settings: the tutor instructions are too long (max 4000 characters).")
+        else:
+            s["tutor_instructions"] = t
     if {"lesson_date", "due_date", "due_day"} & set(edits):
         try:
             lesson = date.fromisoformat(_text(edits.get("lesson_date")) or s["lesson_date"])
@@ -355,7 +370,7 @@ def apply_edits(package_id: int, *, questions: list[dict[str, Any]] | None = Non
     if current is None:
         raise NotFound("Unit package not found")
     _require_draft(current["status"])
-    material = _material(current["class_id"], current["unit"])
+    material = _material(current["class_id"], current["unit"], current["settings"])
     with connect() as conn:
         # Under the write lock, so an approval can't publish halfway through an edit.
         conn.execute("BEGIN IMMEDIATE")
@@ -501,19 +516,20 @@ def regenerate(package_id: int, *, kind: str, index: int | None = None, activity
     else:
         raise EditError(["kind must be \"question\" or \"item\"."])
 
-    sources, _ = pkg.unit_sources(p["class_id"], p["unit"])
+    sources, _ = pkg.resolve_sources(p["class_id"], p["settings"], p["unit"])
+    label = p["unit"] or p["settings"].get("title") or "this module"  # "" for a file-picked / empty-draft module
     history = (p.get("review") or {}).get("replaced") or {}
     taken = _taken(bucket, p, act) | set(history.get(bucket, []))
     use_offline = bool(p["settings"].get("offline")) if offline is None else offline
     new, generated_by, note = None, "offline", None
     if not use_offline and sources and ai.models_ready():
         try:
-            new = _model_candidate(sources, p["unit"], bucket, old, act, taken)
+            new = _model_candidate(sources, label, bucket, old, act, taken)
             generated_by = ai.generator_name()
         except Exception as exc:  # outage, quota, unusable output: the no-AI path instead
             note = f"AI regeneration failed ({type(exc).__name__}); used the no-AI generator instead."
     if new is None:
-        new = _offline_candidate(sources, bucket, taken, p["unit"])
+        new = _offline_candidate(sources, bucket, taken, label)
     if act is not None:
         new = {"item_id": old["item_id"], **new}
     material = pkg.material_text(sources)
