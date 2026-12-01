@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from fastapi import Request, HTTPException
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _tmp = Path(tempfile.mkdtemp(prefix="agenticta-test-"))
@@ -36,6 +37,26 @@ def client():
     from fastapi.testclient import TestClient
 
     from app.main import app
+    from app.shared.auth import Actor, authenticate
 
-    with TestClient(app) as c:
-        yield c
+    # Most existing tests exercise workflows across classes. Security tests replace
+    # this identity dependency; authorization itself is never bypassed.
+    def test_identity(request: Request):
+        from app.shared.student_auth import verify_student_token, InvalidToken
+        authorization = request.headers.get("authorization")
+        if authorization:
+            scheme, _, token = authorization.partition(" ")
+            try:
+                if scheme.lower() != "bearer":
+                    raise InvalidToken("Missing bearer scheme")
+                return Actor("student", verify_student_token(token))
+            except InvalidToken as exc:
+                raise HTTPException(401, "Invalid test session") from exc
+        return Actor("admin", 1)
+
+    app.dependency_overrides[authenticate] = test_identity
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        app.dependency_overrides.pop(authenticate, None)

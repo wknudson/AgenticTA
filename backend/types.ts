@@ -34,5 +34,6 @@ export interface LoginResponse {
   firstName: string;
   lastName: string;
   email: string;
+  teacherToken?: string;
   error?: string;
 }

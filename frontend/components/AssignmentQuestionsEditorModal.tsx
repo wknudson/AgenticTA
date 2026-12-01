@@ -108,7 +108,10 @@ function buildEditableData(
     questions: questionsPreview.map((q, idx) => {
       const correct = q.options.filter((o) => Number(o.isCorrect) === 1).map((o) => o.optionText);
       const incorrect = q.options.filter((o) => Number(o.isCorrect) !== 1).map((o) => o.optionText);
-      const type = q.questionType || 'multiple_choice';
+      const type: GenerateQuestionsResponse['questions'][number]['questionType'] =
+        q.questionType === 'true_false' || q.questionType === 'short_answer' || q.questionType === 'select_all_that_apply'
+          ? q.questionType
+          : 'multiple_choice';
       if (type === 'select_all_that_apply') {
         return {
           questionNumber: idx + 1,
