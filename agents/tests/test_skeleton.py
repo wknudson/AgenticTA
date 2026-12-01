@@ -65,10 +65,12 @@ def test_materials_revision_is_a_new_version_after_approval(client):
     client.post("/agents/filing/demo", params={"class_id": CLASS_ID})
     out = client.post("/agents/materials/demo", params={"class_id": CLASS_ID}).json()
     assert out["status"] == "waiting_for_approval"
-    row = pending(client, "materials")[0]
-    assert row["action_name"] == "apply_revision"
+    # One approval group with a row per changed document; the agent resumes once all are decided.
+    rows = [r for r in pending(client, "materials") if r["group_id"] == out["approval_groups"][0]]
+    row = next(r for r in rows if r["action_name"] == "apply_revision")
     draft_id = row["action_args"]["draft_file_id"]
-    client.post(f"/agents/approvals/{row['approval_id']}/decide", json={"type": "approve"})
+    for r in rows:
+        client.post(f"/agents/approvals/{r['approval_id']}/decide", json={"type": "approve"})
     with connect() as conn:
         draft = conn.execute("SELECT status, version_of FROM library_files WHERE file_id = ?", (draft_id,)).fetchone()
         original = conn.execute("SELECT status FROM library_files WHERE file_id = ?", (draft["version_of"],)).fetchone()

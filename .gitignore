@@ -45,3 +45,5 @@ __pycache__/
 
 # Filing eval library (kept between runs to save free-tier AI quota)
 agents/evals/.cache/
+# Materials eval library (its own DB + generated .docx versions)
+agents/evals/.cache_materials/
