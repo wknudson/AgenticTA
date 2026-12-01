@@ -82,7 +82,7 @@ export const LearningSignalsExplainer: React.FC<{ compact?: boolean }> = ({ comp
     ))}
     <p className={`text-xs text-gray-500 ${compact ? 'sm:col-span-2' : ''}`}>
       The check-in grade itself is completion: answering every question and fixing every miss earns full credit.
-      Older graded assignments have no practice or check-in data, so those show a dash (—) instead of 0.
+      A dash (—) means there is no data yet, not a score of 0.
     </p>
   </div>
 );

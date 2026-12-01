@@ -494,7 +494,7 @@ const BriefingPanel: React.FC<{ classId: number; onInsightsChanged?: () => void 
           <p className="text-sm text-gray-500 inline-flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading check-ins…</p>
         ) : checkins.length === 0 ? (
           <p className="text-sm text-gray-600 rounded-lg bg-gray-50 border border-gray-200 p-3">
-            No unit check-ins yet. Create one from Assignments → New unit check-in; once it's approved, its briefing appears here.
+            No check-ins yet. Create one from Check-ins → New check-in; once it's approved, its briefing appears here.
           </p>
         ) : (
           <label className="block text-sm font-medium text-gray-700">Check-in

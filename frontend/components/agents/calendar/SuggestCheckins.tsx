@@ -32,7 +32,7 @@ interface Row extends CheckinSuggestion {
   result: RowResult | null;
 }
 
-// Same defaults as "New unit check-in".
+// Same defaults as "New check-in".
 const PACKAGE_DEFAULTS = { tutor_mode: 'hints_only' as const, tutor_reveal_after: 2, mastery_threshold: 0.8, mc_count: 4, explain_count: 2 };
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));

@@ -28,6 +28,9 @@ os.environ["AGENTICTA_AI_QUEUE_WORKER"] = "0"
 _conn = sqlite3.connect(os.environ["SQLITE_DB_PATH"])
 for name in ("schema.sql", "seed.sql"):
     _conn.executescript((REPO_ROOT / "backend" / "db" / name).read_text(encoding="utf-8"))
+# seed.sql no longer has assignments (check-ins are the only kind now). Many tests still use the
+# old demo rows as generic assignment fixtures (ids 1-12, mode = 'graded'), so insert them here.
+_conn.executescript((Path(__file__).parent / "fixtures" / "legacy_assignments.sql").read_text(encoding="utf-8"))
 _conn.commit()
 _conn.close()
 

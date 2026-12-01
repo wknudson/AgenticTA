@@ -1,6 +1,8 @@
 /**
- * Optional demo data: 6 extra students + 8 weeks of grades/metrics so the
+ * Optional demo data: 6 extra students + 8 weeks of check-in grades/metrics so the
  * metrics dashboards have something to show.  Run with `npm run db:seed-metrics`.
+ * Unit check-ins (assignments.mode = 'checkin') are the only kind of assignment; with none in
+ * the DB yet, the weekly metrics are still seeded from each student's demo profile.
  *
  * Learning signals replace the old AI Dependency score (docs/flipped-classroom-plan.md section 6):
  *   practice = % of game items mastered, first try = % of check-in questions right the first time,
@@ -42,7 +44,6 @@ type AssignmentRow = {
   assignment_id: number;
   class_id: number;
   max_points: number;
-  mode: 'checkin' | 'graded';
 };
 
 type ExistingStudent = {
@@ -63,21 +64,6 @@ const MOCK_STUDENTS: MockStudent[] = [
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
-}
-
-function toLetterGrade(percentage: number): string {
-  if (percentage >= 93) return 'A';
-  if (percentage >= 90) return 'A-';
-  if (percentage >= 87) return 'B+';
-  if (percentage >= 83) return 'B';
-  if (percentage >= 80) return 'B-';
-  if (percentage >= 77) return 'C+';
-  if (percentage >= 73) return 'C';
-  if (percentage >= 70) return 'C-';
-  if (percentage >= 67) return 'D+';
-  if (percentage >= 63) return 'D';
-  if (percentage >= 60) return 'D-';
-  return 'F';
 }
 
 function startOfWeek(d: Date): Date {
@@ -107,7 +93,6 @@ type DemoSignals = {
   fixedWithHelp: number | null; // % of misses fixed with the tutor (null = nothing to fix)
   understanding: number;      // first try + half credit for misses fixed without the answer explained
   completion: number;         // % of check-in questions resolved (the check-in grade)
-  legacyScore: number;        // score on a legacy graded assignment in the same week
 };
 
 /** Believable, deterministic learning signals for one student-week. weekIdx: 0 oldest ... 7 newest. */
@@ -146,7 +131,6 @@ function signalsForProfile(profile: Profile, weekIdx: number, slot: number): Dem
     fixedWithHelp: misses > 0 ? round1(fixedWithHelp) : null,
     understanding: round1(understanding),
     completion: round1(clamp(completion, 0, 100)),
-    legacyScore: round1(clamp(firstTry + 8 + alt, 0, 98)),
   };
 }
 
@@ -165,7 +149,7 @@ async function main() {
   try {
     await client.query('BEGIN');
 
-    // Step A: discover existing classes and assignments.
+    // Step A: discover existing classes and check-ins.
     const classRes = await client.query<{ class_id: number }>(
       `SELECT class_id FROM classes ORDER BY class_id ASC`
     );
@@ -175,40 +159,19 @@ async function main() {
     const classIds = classRes.rows.map((r) => Number(r.class_id));
 
     const assignmentRes = await client.query<AssignmentRow>(
-      `SELECT assignment_id, class_id, max_points, mode
+      `SELECT assignment_id, class_id, max_points
        FROM assignments
+       WHERE mode = 'checkin'
        ORDER BY class_id ASC, assignment_id ASC`
     );
-    const assignments: AssignmentRow[] = assignmentRes.rows.map((r) => ({
+    const checkins: AssignmentRow[] = assignmentRes.rows.map((r) => ({
       assignment_id: Number(r.assignment_id),
       class_id: Number(r.class_id),
       max_points: Number(r.max_points),
-      mode: r.mode === 'checkin' ? 'checkin' : 'graded',
     }));
-
-    if (assignments.length === 0) {
-      throw new Error('No assignments found. Cannot seed grades without existing assignments.');
+    if (checkins.length === 0) {
+      console.log('No check-ins yet: seeding weekly metrics from demo profiles only (no grade rows).');
     }
-    const selectedAssignments = assignments;
-    const assignmentsByClass = new Map<number, AssignmentRow[]>();
-    for (const assignment of selectedAssignments) {
-      const list = assignmentsByClass.get(assignment.class_id) ?? [];
-      list.push(assignment);
-      assignmentsByClass.set(assignment.class_id, list);
-    }
-
-    // Ensure each selected assignment has at least one question for response seeding.
-    const selectedAssignmentIds = selectedAssignments.map((a) => a.assignment_id);
-    const questionRes = await client.query<{ assignment_id: number; question_id: number }>(
-      `SELECT assignment_id, MIN(question_id) AS question_id
-       FROM assignment_questions
-       WHERE assignment_id IN (SELECT value FROM json_each($1))
-       GROUP BY assignment_id`,
-      [selectedAssignmentIds]
-    );
-    const firstQuestionByAssignment = new Map<number, number>(
-      questionRes.rows.map((r) => [Number(r.assignment_id), Number(r.question_id)])
-    );
 
     // Step B: upsert mock students.
     const passwordHash = await bcrypt.hash('MockPass123!', 10);
@@ -284,15 +247,7 @@ async function main() {
       [SEED_TAG]
     );
 
-    // Also remove previously seeded response rows for these students + selected assignments.
-    await client.query(
-      `DELETE FROM student_assignment_responses
-       WHERE student_id IN (SELECT value FROM json_each($1))
-         AND assignment_id IN (SELECT value FROM json_each($2))`,
-      [studentIds, selectedAssignmentIds]
-    );
-
-    // Step D: seed 8 weeks of submissions + grade rows across all assignments.
+    // Step D: seed 8 weeks of check-in grade rows (completion + learning signals).
     const currentWeekStart = startOfWeek(new Date());
     const weekStarts = Array.from({ length: 8 }, (_, i) => addDays(currentWeekStart, -(7 * (7 - i))));
 
@@ -300,7 +255,7 @@ async function main() {
       const studentId = allStudents[i].student_id;
       const profile = pickProfile(i);
       const enrolledClassSet = studentToClassSet.get(studentId) ?? new Set<number>();
-      const studentAssignments = selectedAssignments.filter((a) => enrolledClassSet.has(a.class_id));
+      const studentAssignments = checkins.filter((a) => enrolledClassSet.has(a.class_id));
 
       for (let assignmentIdx = 0; assignmentIdx < studentAssignments.length; assignmentIdx++) {
         const assignment = studentAssignments[assignmentIdx];
@@ -308,16 +263,14 @@ async function main() {
         const slot = Math.floor(assignmentIdx / 8);
         const weekStart = weekStarts[weekIdx];
         const sig = signalsForProfile(profile, weekIdx, slot);
-        const isCheckin = assignment.mode === 'checkin';
-        // Check-ins are graded on completion; legacy graded work keeps a score and has no signals.
-        const percentage = isCheckin ? sig.completion : sig.legacyScore;
-        const letterGrade = isCheckin ? (percentage >= 100 ? 'Complete' : 'Incomplete') : toLetterGrade(percentage);
+        // Check-ins are graded on completion.
+        const percentage = sig.completion;
+        const letterGrade = percentage >= 100 ? 'Complete' : 'Incomplete';
         const pointsEarned = Number(((assignment.max_points * percentage) / 100).toFixed(2));
         const dayOffset = (assignmentIdx % 5) + 1; // spread across weekdays
         const submissionDate = addDays(weekStart, dayOffset);
         submissionDate.setHours(15, 30, 0, 0);
-        const gradedDate = isCheckin ? new Date(submissionDate) : addDays(submissionDate, 1);
-        if (!isCheckin) gradedDate.setHours(9, 0, 0, 0);
+        const gradedDate = new Date(submissionDate);
 
         await client.query(
             `INSERT INTO student_grades (
@@ -359,40 +312,13 @@ async function main() {
               fmtDate(submissionDate),
               fmtDate(gradedDate),
               sig.understanding,
-              isCheckin ? sig.practice : percentage, // engagement: practice mastery on check-ins
+              sig.practice, // engagement: practice mastery, as refresh_grade writes it
               1,
-              isCheckin ? sig.practice : null,
-              isCheckin ? sig.firstTry : null,
-              isCheckin ? sig.fixedWithHelp : null,
+              sig.practice,
+              sig.firstTry,
+              sig.fixedWithHelp,
             ]
           );
-
-        // Check-ins keep their answers in checkin_item_status, not the legacy responses table.
-        const firstQuestionId = isCheckin ? undefined : firstQuestionByAssignment.get(assignment.assignment_id);
-        if (firstQuestionId) {
-          await client.query(
-              `INSERT INTO student_assignment_responses (
-                 student_id,
-                 assignment_id,
-                 question_id,
-                 attempt_number,
-                 response_text,
-                 selected_option_ids,
-                 is_correct,
-                 submitted_at
-               ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-              [
-                studentId,
-                assignment.assignment_id,
-                firstQuestionId,
-                1,
-                `Seeded mock response for ${allStudents[i].username}`,
-                null,
-                percentage >= 70 ? 1 : 0,
-                fmtDate(submissionDate),
-              ]
-            );
-        }
 
         // Seed tutor-chat usage logs: roughly one chat per missed question worked out with the tutor.
         const approxChatCount = Math.max(1, Math.round((100 - sig.firstTry) / 10));
@@ -418,7 +344,7 @@ async function main() {
     }
 
     // Step E: weekly rollup upsert into student_metrics for past 8 weeks. Same formula as
-    // upsertWeeklyMetrics (backend/routes/student.ts). Demo weeks always get learning signals:
+    // WEEKLY_METRICS_SQL (agents/app/shared/checkin.py), check-ins only. Demo weeks always get learning signals:
     // from real check-in grades when the week has them, otherwise from the student's profile,
     // so the dashboards have something to show before any check-in exists.
     for (let i = 0; i < studentIds.length; i++) {
@@ -443,9 +369,9 @@ async function main() {
           }>(
             `SELECT
                SUM(CASE WHEN sg.practice_mastery IS NOT NULL THEN 1 ELSE 0 END) AS checkins,
-               AVG(COALESCE(sg.first_try_accuracy, sg.percentage)) AS accuracy_score,
-               AVG(COALESCE(sg.understanding_score, sg.percentage)) AS understanding_score,
-               AVG(COALESCE(sg.engagement_score, sg.percentage)) AS engagement_score,
+               AVG(sg.first_try_accuracy) AS accuracy_score,
+               AVG(sg.understanding_score) AS understanding_score,
+               AVG(sg.engagement_score) AS engagement_score,
                AVG(sg.practice_mastery) AS practice_score,
                AVG(sg.first_try_accuracy) AS first_try_accuracy,
                AVG(sg.fixed_with_help) AS fixed_with_help
@@ -453,6 +379,7 @@ async function main() {
              JOIN assignments a ON a.assignment_id = sg.assignment_id
              WHERE sg.student_id = $1
                AND a.class_id = $2
+               AND a.mode = 'checkin'
                AND sg.submission_date >= $3
                AND sg.submission_date < $4`,
             [studentId, classId, fmtDate(weekStart), fmtDate(addDays(weekStart, 7))]
