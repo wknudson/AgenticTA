@@ -85,7 +85,7 @@ Only correctness/self-rating is stored; submitted free-text answers are not reta
   structured model path has not yet been exercised against live providers.
 ## Unit packages
 
-**Models:** `gpt-6-luna` generates; `claude-sonnet-5-5` reviews. Using a different provider means the reviewer isn't grading its own work. Both use structured output (Pydantic: `PackageOut`, `ReviewOut` in `models.py`).
+**Models:** local `qwen2.5:7b` generates (a single structured-output call per attempt; the graph, not the model, owns retries); `claude-sonnet-5-5` reviews on a different, stronger provider so it isn't grading its own work. Both use structured output (Pydantic: `PackageOut`, `ReviewOut` in `models.py`).
 
 **No-AI path:** without keys for both roles, or with `offline: true`, the package comes from the deterministic generator in `extract.py`. It works on real course text (see below) and gives the same package for the same Library text.
 
