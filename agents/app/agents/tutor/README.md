@@ -23,7 +23,7 @@ Errors: 401 no/bad token · 403 not enrolled, practice not unlocked yet, or past
 - **Answer:** MC is an exact check (no model call). An "explain" answer is judged by the explain-back judge.
 - **Fix:** MC needs the right option **and** an accepted explanation; explain questions need an accepted explanation. Every honest fix attempt counts as a try, so brute-forcing MC costs a fresh reason each time.
 - **Tutor mode** (`assignments.tutor_mode`): the answer only enters the model's context when `checkin.may_reveal()` is true (`answer_after_tries` mode, after `tutor_reveal_after` honest tries). That turn may walk through the answer and must end by asking the student to explain it back (code appends the request if the model forgot); it sets `help_level = "explained"`. Every other turn is `"hint"`.
-- **Teacher instructions:** `assignments.ai_params`, if set, go into the prompt.
+- **Teacher instructions:** `assignments.ai_params`, if set, go into the prompt. Two shapes are read (`tutor.py`'s `_ai_params()`): the Module publish flow (`games/package.py`) writes JSON `{"learning_goal"?, "instructions"?}`; older/other assignments may still have a plain instructions string. Either way, a learning goal line and/or an instructions line is added to the system prompt.
 - **Transcripts:** both turns are saved with `question_id` (`checkin.save_chat`) and kept; the briefing and misconception finder read them.
 
 ## Guards
