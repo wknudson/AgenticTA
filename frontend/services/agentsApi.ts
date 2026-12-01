@@ -119,7 +119,9 @@ export const listLibraryUnits = (classId: number, signal?: AbortSignal) =>
 
 export interface UnitPackageRequest {
   class_id: number;
-  unit: string;
+  /** A whole Library unit, specific files (library_file_ids), or both; at least one required. */
+  unit?: string;
+  library_file_ids?: number[];
   lesson_date: string;            // YYYY-MM-DD
   due_date?: string;              // ISO; the agent defaults it to the day before the lesson, 23:59
   due_day?: string;               // YYYY-MM-DD in the teacher's time zone (the calendar entry's day)
@@ -131,6 +133,9 @@ export interface UnitPackageRequest {
   explain_count: number;
   card_count?: number;
   offline: boolean;               // true = no-AI draft
+  /** Module concept (the Modules workspace): wired into assignments.ai_params on publish. */
+  learning_goal?: string;
+  tutor_instructions?: string;
 }
 
 export interface UnitPackageSummary {

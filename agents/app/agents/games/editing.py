@@ -229,10 +229,28 @@ def clean_items(kind: str, raw: list[dict[str, Any]], existing: list[dict[str, A
     return out, problems
 
 
-def clean_settings(current: dict[str, Any], edits: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def clean_settings(current: dict[str, Any], edits: dict[str, Any], class_id: int | None = None) -> tuple[dict[str, Any], list[str]]:
     """Title, dates, tutor mode and the mastery bar. Moving the lesson without a due date moves
-    the due date to its default (the evening before, like POST /unit-package)."""
+    the due date to its default (the evening before, like POST /unit-package).
+
+    `source_file_ids` (the Modules workspace's "Source materials" tab, for a blank/file-picked
+    draft) changes which Library files the draft is built from -- not part of the original
+    unit-package contract, added so a "Create it myself" blank draft (no source material yet) can
+    have files added to it after creation. Requires class_id so the file ids can be checked."""
     s, p = dict(current), []
+    if "source_file_ids" in edits:
+        raw = edits["source_file_ids"]
+        if not isinstance(raw, list) or not all(isinstance(v, int) and not isinstance(v, bool) for v in raw):
+            p.append("Settings: source_file_ids must be a list of Library file ids.")
+        elif class_id is None:
+            p.append("Settings: can't change source files here.")
+        else:
+            ids = sorted(set(raw))
+            if ids:
+                _, skipped = pkg.file_sources(class_id, ids)
+                if skipped:
+                    p.append(f"Settings: file(s) {', '.join(str(i) for i in skipped)} aren't in this class's Library.")
+            s["source_file_ids"] = ids
     if "title" in edits:
         t = _text(edits["title"])
         if not t:
@@ -402,7 +420,7 @@ def apply_edits(package_id: int, *, questions: list[dict[str, Any]] | None = Non
             problems.append(f"Keep at least {MIN_CARDS} practice cards across the games (this leaves {total}).")
         new_s = None
         if settings:
-            new_s, p = clean_settings(json.loads(row["settings_json"]), settings)
+            new_s, p = clean_settings(json.loads(row["settings_json"]), settings, class_id=current["class_id"])
             problems += p
         if problems:
             raise EditError(problems)

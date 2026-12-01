@@ -203,6 +203,7 @@ class SettingsEditIn(BaseModel):
     mastery_threshold: float | None = None
     learning_goal: str | None = None
     tutor_instructions: str | None = None
+    source_file_ids: list[int] | None = None
 
 
 class PackageEditIn(BaseModel):
