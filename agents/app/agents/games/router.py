@@ -247,6 +247,134 @@ def activities(class_id: int, status: str | None = None):
     return {"activities": rows}
 
 
+# ---------------------------------------------------------------- teacher: one student's results
+class StudentActivityResult(BaseModel):
+    """One study_activities row, aggregated for a single student (not across the whole class).
+    is_correct in study_activity_responses holds only the latest answer per item, so
+    items_mastered is "mastered right now", not "ever correct"."""
+    activity_id: int
+    title: str
+    kind: str
+    unit: str | None
+    assignment_id: int | None = Field(description="Set when this game belongs to a check-in's unit package")
+    created_at: str
+    items_total: int = Field(description="Cards in the activity")
+    items_answered: int = Field(description="Distinct cards this student has answered at least once")
+    items_mastered: int = Field(description="Of those answered, latest answer correct")
+    items_missed: int = Field(description="Of those answered, latest answer still wrong")
+    accuracy: float | None = Field(description="items_mastered / items_answered, 0-1; null if unanswered")
+
+
+class StudentGameScoreResult(BaseModel):
+    """One game_scores row (check-in practice scoring: points earned and streaks)."""
+    assignment_id: int
+    unit: str | None
+    points: int
+    current_streak: int
+    best_streak: int
+    answers: int
+    unlocked_at: str | None
+    started_at: str
+    updated_at: str
+
+
+class StudentGameResultsOut(BaseModel):
+    student_id: int
+    class_id: int
+    unit: str | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    activities: list[StudentActivityResult]
+    scores: list[StudentGameScoreResult]
+
+
+@router.get("/students/{student_id}/results", response_model=StudentGameResultsOut)
+def student_game_results(
+    student_id: int,
+    class_id: int = Query(...),
+    unit: str | None = Query(default=None, description="Filter to one Library unit"),
+    start_date: date | None = Query(default=None, description="Only answers/scores on or after this day"),
+    end_date: date | None = Query(default=None, description="Only answers/scores on or before this day"),
+):
+    """Standalone practice-game results for one student: per-activity mastery/accuracy
+    (study_activity_responses) plus check-in game scoring (game_scores), for the Class
+    workspace's student profile. Plain facts from stored data, grouped by student instead of
+    the per-item-across-all-students aggregate in GET /api/teacher/classes/{id}/games/{id}/insights
+    (backend/routes/teacher.ts) -- no AI interpretation here; that belongs to Teaching Improvements.
+    Read-only."""
+    with connect() as conn:
+        if conn.execute("SELECT 1 FROM classes WHERE class_id = ?", (class_id,)).fetchone() is None:
+            raise HTTPException(404, "Class not found")
+        if conn.execute("SELECT 1 FROM students WHERE student_id = ?", (student_id,)).fetchone() is None:
+            raise HTTPException(404, "Student not found")
+
+        # study_activities: everything this student answered at least once, filtered to this class
+        # (and optionally one unit / date range on when they answered).
+        sql = (
+            "SELECT sa.activity_id, sa.title, sa.kind, sa.unit, sa.assignment_id, sa.created_at, "
+            "       sa.items_json, "
+            "       COUNT(sar.response_id) AS items_answered, "
+            "       COALESCE(SUM(sar.is_correct), 0) AS items_mastered "
+            "FROM study_activities sa "
+            "JOIN study_activity_responses sar "
+            "  ON sar.activity_id = sa.activity_id AND sar.student_id = ?"
+        )
+        params: list[Any] = [student_id]
+        if start_date:
+            sql += " AND sar.answered_at >= ?"
+            params.append(f"{start_date.isoformat()}T00:00:00.000Z")
+        if end_date:
+            sql += " AND sar.answered_at <= ?"
+            params.append(f"{end_date.isoformat()}T23:59:59.999Z")
+        sql += " WHERE sa.class_id = ?"
+        params.append(class_id)
+        if unit:
+            sql += " AND sa.unit = ?"
+            params.append(unit)
+        sql += " GROUP BY sa.activity_id ORDER BY sa.created_at DESC"
+        activity_rows = conn.execute(sql, params).fetchall()
+
+        activities_out = []
+        for r in activity_rows:
+            items_total = len(json.loads(r["items_json"] or "[]"))
+            answered = int(r["items_answered"])
+            mastered = int(r["items_mastered"])
+            activities_out.append(StudentActivityResult(
+                activity_id=r["activity_id"], title=r["title"], kind=r["kind"], unit=r["unit"],
+                assignment_id=r["assignment_id"], created_at=r["created_at"],
+                items_total=items_total, items_answered=answered, items_mastered=mastered,
+                items_missed=answered - mastered,
+                accuracy=(mastered / answered) if answered else None,
+            ))
+
+        # game_scores: check-in practice scoring, scoped to this class's assignments.
+        score_sql = (
+            "SELECT gs.assignment_id, a.unit, gs.points, gs.current_streak, gs.best_streak, "
+            "       gs.answers, gs.unlocked_at, gs.started_at, gs.updated_at "
+            "FROM game_scores gs "
+            "JOIN assignments a ON a.assignment_id = gs.assignment_id "
+            "WHERE gs.student_id = ? AND a.class_id = ?"
+        )
+        score_params: list[Any] = [student_id, class_id]
+        if unit:
+            score_sql += " AND a.unit = ?"
+            score_params.append(unit)
+        if start_date:
+            score_sql += " AND gs.updated_at >= ?"
+            score_params.append(f"{start_date.isoformat()}T00:00:00.000Z")
+        if end_date:
+            score_sql += " AND gs.updated_at <= ?"
+            score_params.append(f"{end_date.isoformat()}T23:59:59.999Z")
+        score_sql += " ORDER BY gs.updated_at DESC"
+        score_rows = conn.execute(score_sql, score_params).fetchall()
+        scores_out = [StudentGameScoreResult(**dict(r)) for r in score_rows]
+
+    return StudentGameResultsOut(
+        student_id=student_id, class_id=class_id, unit=unit, start_date=start_date, end_date=end_date,
+        activities=activities_out, scores=scores_out,
+    )
+
+
 # ---------------------------------------------------------------- student: practice
 @router.get("/practice/{assignment_id}")
 def practice(assignment_id: int, student_id: int = Depends(current_student)):
