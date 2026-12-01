@@ -589,6 +589,7 @@ const App: React.FC = () => {
               onOpenCheckin={(assignmentId) => openAssignmentPage(selectedClass.class_id, assignmentId)}
               onOpenBriefing={(assignmentId) => openBriefing(selectedClass.class_id, assignmentId)}
               onOpenApprovals={() => setView('AGENT_APPROVALS')}
+              onNavigateView={setView}
             />
           );
         }

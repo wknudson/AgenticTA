@@ -133,7 +133,10 @@ const ClassTabs: React.FC<ClassTabsProps> = ({ classId, currentView, onViewChang
           {CLASS_TABS.map((g) => {
             const isActive = active?.id === g.id;
             const Icon = g.icon;
-            const badge = g.id === 'AGENT_APPROVALS' && pending ? pending : 0;
+            // The badge now lives on Teaching Improvements (its review queue covers every
+            // pending approval across the class, same data `usePendingApprovals` reads);
+            // Approvals itself no longer shows a separate count.
+            const badge = g.id === 'AGENT_TEACHING_IMPROVEMENTS' && pending ? pending : 0;
             return (
               <li key={g.id} className="shrink-0">
                 <button
