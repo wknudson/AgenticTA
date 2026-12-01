@@ -218,6 +218,7 @@ def test_docx_download_keeps_the_teachers_formatting_and_revert_restores(client)
 
     class_id = new_class(client, with_assignment=False)
     out = client.post("/agents/materials/demo", params={"class_id": class_id}).json()
+    before = {f.file_id: f.status for f in library.list_files(class_id)}
     for r in group_rows(client, class_id, out):
         decide(client, r, "approve")
     detail = client.get(f"/agents/materials/runs/{out['thread_id']}", params={"class_id": class_id}).json()
@@ -232,7 +233,8 @@ def test_docx_download_keeps_the_teachers_formatting_and_revert_restores(client)
 
     rv = client.post(f"/agents/materials/revisions/{syllabus['draft_file_id']}/revert")
     assert rv.status_code == 200
-    assert library.get_file(syllabus["base_file_id"]).status == "filed"
+    # Back exactly where it was (an unconfirmed auto-label goes back to Needs review, not 'filed').
+    assert library.get_file(syllabus["base_file_id"]).status == before[syllabus["base_file_id"]]
     assert library.get_file(syllabus["draft_file_id"]).status == "archived"
     assert client.post(f"/agents/materials/revisions/{syllabus['draft_file_id']}/revert").status_code == 409
 
@@ -246,7 +248,9 @@ def test_stale_draft_is_refused(client):
     for r in group_rows(client, class_id, second):
         decide(client, r, "approve")
     detail = client.get(f"/agents/materials/runs/{second['thread_id']}", params={"class_id": class_id}).json()
-    assert all(r["status"] == "draft" for r in detail["revisions"]), "drafts of replaced versions never apply"
+    assert all(r["status"] == "not_applied" for r in detail["revisions"]), \
+        "drafts of replaced versions never apply, and say so instead of looking queued"
+    assert all(library.get_file(r["draft_file_id"]).status == "draft" for r in detail["revisions"])
     applies = [s for s in detail["steps"] if s.get("tool") == "apply_revision"]
     assert applies and all("stale draft" in s["result"] for s in applies)
 
@@ -340,3 +344,54 @@ def test_runs_other_agents_start_show_up_in_the_panel(client):
     mine = next(r for r in runs if r["thread_id"] == out["thread_id"])
     assert mine["instruction"] == "Reteach light reactions" and mine["status"] == "done"
     assert mine["output"] == "Nothing to change."
+
+
+# ---------------------------------------------------------------- review fixes
+def test_docx_in_place_applies_replace_all_to_every_occurrence(tmp_path):
+    import docx
+
+    from app.agents.materials.documents import write_docx
+
+    base = tmp_path / "base.docx"
+    d = docx.Document()
+    for line in ("Unit 3 schedule", "Quiz: Nov 12", "Lab day", "Quiz: Nov 12"):
+        d.add_paragraph(line)
+    d.save(str(base))
+    text = "\n".join(p.text for p in d.paragraphs)
+    new, applied, _ = apply_edits(text, [{"find": "Quiz: Nov 12", "replace": "Quiz: Nov 19", "replace_all": True,
+                                          "reason": ""}])
+    assert new.count("Nov 19") == 2
+    assert write_docx(tmp_path / "out.docx", new, base=base, edits=applied) == "preserved"
+    out = [p.text for p in docx.Document(str(tmp_path / "out.docx")).paragraphs]
+    assert out.count("Quiz: Nov 19") == 2 and "Quiz: Nov 12" not in out
+
+
+def test_split_exact_always_cuts_after_whitespace():
+    text = "x" * 2500 + " tail\n" + "y" * 50
+    chunks = split_exact(text, size=1000)
+    assert "".join(chunks) == text and all(c[-1].isspace() for c in chunks[:-1])
+
+
+def test_agent_version_rechunked_by_the_library_still_reads_exactly(client):
+    """The Library's reprocess rewrites a version's chunks with the overlapping filing chunker."""
+    from app.agents.filing.pipeline import split_text
+
+    text = "\n".join(f"Line {i}: the quick brown fox jumps over the lazy dog near the river bank." for i in range(80))
+    with connect() as conn:
+        fid = conn.execute("INSERT INTO library_files (class_id, original_name, stored_path, status, created_by) "
+                           "VALUES (1, 'v2.docx', 'x/v2.docx', 'filed', 'agent:materials')").lastrowid
+        conn.executemany("INSERT INTO library_chunks (file_id, chunk_idx, text) VALUES (?, ?, ?)",
+                         [(fid, i, c) for i, c in enumerate(split_text(text))])
+    assert full_text(fid) == text
+
+
+def test_a_run_cut_off_by_a_restart_shows_as_interrupted(client):
+    class_id = new_class(client, with_assignment=False)
+    with connect() as conn:  # what a reload mid-run leaves behind: 'running', but nothing running it
+        conn.execute("INSERT INTO materials_runs (thread_id, class_id, instruction, status) "
+                     "VALUES ('materials-cutoff', ?, 'Move Unit 3', 'running')", (class_id,))
+    runs = client.get("/agents/materials/runs", params={"class_id": class_id}).json()["runs"]
+    row = next(r for r in runs if r["thread_id"] == "materials-cutoff")
+    assert row["status"] == "error" and "Interrupted" in row["error"]
+    detail = client.get("/agents/materials/runs/materials-cutoff", params={"class_id": class_id}).json()
+    assert detail["status"] == "error"

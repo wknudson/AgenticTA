@@ -65,7 +65,8 @@ export interface Revision {
   doc_type: string | null;
   version: number;
   base_version: number;
-  status: 'draft' | 'applied' | 'rejected' | 'superseded' | 'reverted';
+  /** not_applied: approved, but applying failed (e.g. the document changed since this draft). */
+  status: 'draft' | 'applied' | 'rejected' | 'superseded' | 'reverted' | 'not_applied';
   summary: string | null;
   instructions: string;
   date_changes: Array<{ old: string; new: string }>;

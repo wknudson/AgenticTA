@@ -55,7 +55,10 @@ def full_text(file_id: int) -> str:
 
     Read straight from library_chunks because library.get_file_text() joins the overlapping
     chunks as-is (repeating ~150 chars at every chunk boundary), which an editor would copy.
-    Versions written by this agent are stored as exact, non-overlapping slices.
+    Versions written by this agent are stored as exact, non-overlapping slices that each end in
+    whitespace (see split_exact).  The filing chunker strips its chunks, so if a version was
+    re-chunked by the Library's reprocess, its chunks no longer end in whitespace and get the
+    overlap-aware merge instead.
     """
     with connect() as conn:
         f = conn.execute("SELECT created_by FROM library_files WHERE file_id = ?", (file_id,)).fetchone()
@@ -64,8 +67,9 @@ def full_text(file_id: int) -> str:
         ).fetchall()
     if f is None:
         raise LookupError(f"file {file_id} not found")
-    if f["created_by"] == "agent:materials":
-        return "".join(r["text"] for r in rows)
+    texts = [r["text"] for r in rows]
+    if f["created_by"] == "agent:materials" and all(t[-1:].isspace() for t in texts[:-1]):
+        return "".join(texts)
     return merge_chunks([(r["page"], r["text"]) for r in rows])
 
 
@@ -79,7 +83,10 @@ def split_exact(text: str, size: int = 1000) -> list[str]:
         cut = text.rfind("\n", i, i + size)
         if cut <= i:
             cut = text.rfind(" ", i, i + size)
-        cut = i + size if cut <= i else cut + 1
+        if cut <= i:  # no break in the window: run on to the next whitespace (full_text relies on it)
+            m = re.compile(r"\s").search(text, i + size)
+            cut = m.start() if m else len(text) - 1
+        cut += 1
         out.append(text[i:cut])
         i = cut
     return out
@@ -319,6 +326,26 @@ def _docx_in_place(base: Path, edits: list[dict[str, Any]], dest: Path) -> bool:
     def text_of(u: tuple[str, Any]) -> str:
         return u[1].text if u[0] == "p" else _unit_text_row(u[1])
 
+    def edit_unit(u: tuple[str, Any], fl: str, rl: str) -> bool:
+        kind, obj = u
+        if kind == "p":
+            _set_paragraph_text(obj, fl, rl)
+            return True
+        old_cells = _unit_text_row(obj).split(" | ")
+        new_cells = _unit_text_row(obj).replace(fl, rl).split(" | ")
+        if len(new_cells) != len(old_cells):
+            return False
+        for cell, o, n in zip(obj.cells, old_cells, new_cells):
+            if o != n:
+                paras = cell.paragraphs
+                if o and o in paras[0].text:
+                    _set_paragraph_text(paras[0], o, n)
+                else:
+                    _set_paragraph_text(paras[0], "", n)
+                for extra in paras[1:]:
+                    _set_paragraph_text(extra, "", "")
+        return True
+
     for e in edits:
         if not e["find"].strip():
             for line in e["replace"].strip("\n").split("\n"):
@@ -327,6 +354,17 @@ def _docx_in_place(base: Path, edits: list[dict[str, Any]], dest: Path) -> bool:
         f_lines, r_lines = e["find"].split("\n"), e["replace"].split("\n")
         if len(r_lines) < len(f_lines):
             return False
+        if e.get("replace_all"):
+            # The text edit changed EVERY occurrence, so the .docx must too.
+            if len(r_lines) != len(f_lines):
+                return False
+            for fl, rl in zip(f_lines, r_lines):
+                if fl == rl or not fl.strip():
+                    continue
+                targets = [u for u in units if fl in text_of(u)]
+                if not targets or not all(edit_unit(u, fl, rl) for u in targets):
+                    return False
+            continue
         last = None
         start = 0
         for fl, rl in zip(f_lines, r_lines):
@@ -339,24 +377,8 @@ def _docx_in_place(base: Path, edits: list[dict[str, Any]], dest: Path) -> bool:
                 idx = next((i for i, u in enumerate(units) if fl in text_of(u)), None)
             if idx is None:
                 return False
-            kind, obj = units[idx]
-            if fl != rl:
-                if kind == "p":
-                    _set_paragraph_text(obj, fl, rl)
-                else:
-                    old_cells = _unit_text_row(obj).split(" | ")
-                    new_cells = _unit_text_row(obj).replace(fl, rl).split(" | ")
-                    if len(new_cells) != len(old_cells):
-                        return False
-                    for cell, o, n in zip(obj.cells, old_cells, new_cells):
-                        if o != n:
-                            paras = cell.paragraphs
-                            if o and o in paras[0].text:
-                                _set_paragraph_text(paras[0], o, n)
-                            else:
-                                _set_paragraph_text(paras[0], "", n)
-                            for extra in paras[1:]:
-                                _set_paragraph_text(extra, "", "")
+            if fl != rl and not edit_unit(units[idx], fl, rl):
+                return False
             last, start = units[idx], idx + 1
         extra_lines = r_lines[len(f_lines):]
         if extra_lines:

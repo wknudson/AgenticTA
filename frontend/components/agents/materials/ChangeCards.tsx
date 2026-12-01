@@ -32,6 +32,7 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   approved: { label: 'Applied', cls: 'bg-green-50 text-green-800 border-green-200' },
   edited: { label: 'Applied (your edit)', cls: 'bg-green-50 text-green-800 border-green-200' },
   queued: { label: 'Approved · applies once everything is decided', cls: 'bg-green-50 text-green-700 border-green-200' },
+  not_applied: { label: "Approved, but couldn't apply (see the steps)", cls: 'bg-red-50 text-red-700 border-red-200' },
   rejected: { label: 'Rejected', cls: 'bg-red-50 text-red-700 border-red-200' },
   superseded: { label: 'Replaced by a newer draft', cls: 'bg-gray-50 text-gray-600 border-gray-200' },
   reverted: { label: 'Reverted', cls: 'bg-gray-50 text-gray-600 border-gray-200' },

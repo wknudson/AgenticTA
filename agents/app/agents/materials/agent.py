@@ -145,6 +145,21 @@ def finish_run(thread_id: str, result: dict[str, Any] | None = None, error: str 
                      (status, (result or {}).get("output"), error, now_iso(), thread_id))
 
 
+# Runs executing in THIS process.  A materials_runs row still marked 'running' that isn't in here
+# was cut off (e.g. the dev server reloaded mid-run) and is reported as interrupted.
+ACTIVE_RUNS: set[str] = set()
+INTERRUPTED = "Interrupted: the agents service restarted while this instruction was running. Run it again."
+
+
+def reconcile_interrupted(row: Any) -> dict[str, Any]:
+    """A run row as the panel should see it; marks a cut-off run as an error (once, in the DB too)."""
+    d = dict(row)
+    if d["status"] == "running" and d["thread_id"] not in ACTIVE_RUNS:
+        finish_run(d["thread_id"], error=INTERRUPTED)
+        d.update(status="error", error=INTERRUPTED)
+    return d
+
+
 def run_mode(thread_id: str) -> Mode:
     with connect() as conn:
         r = conn.execute("SELECT mode FROM materials_runs WHERE thread_id = ?", (thread_id,)).fetchone()
@@ -168,16 +183,21 @@ class MaterialsRunner(HitlRunner):
     def run(self, graph_input: Any, *, class_id: int | None, thread_id: str | None = None,
             graph: Any = None, **build_kwargs: Any) -> dict[str, Any]:
         thread_id = thread_id or f"materials-{uuid.uuid4().hex[:12]}"
-        if class_id is not None:
-            record_run(thread_id, class_id, _instruction_of(graph_input),
-                       build_kwargs.get("mode") or ("offline" if graph is not None else "workers"))
+        ACTIVE_RUNS.add(thread_id)
         try:
-            result = super().run(graph_input, class_id=class_id, thread_id=thread_id, graph=graph, **build_kwargs)
-        except Exception as e:
-            finish_run(thread_id, error=f"{type(e).__name__}: {e}")
-            raise
-        finish_run(thread_id, result)
-        return result
+            if class_id is not None:
+                record_run(thread_id, class_id, _instruction_of(graph_input),
+                           build_kwargs.get("mode") or ("offline" if graph is not None else "workers"))
+            try:
+                result = super().run(graph_input, class_id=class_id, thread_id=thread_id, graph=graph,
+                                     **build_kwargs)
+            except Exception as e:
+                finish_run(thread_id, error=f"{type(e).__name__}: {e}")
+                raise
+            finish_run(thread_id, result)
+            return result
+        finally:
+            ACTIVE_RUNS.discard(thread_id)
 
     def resume(self, group_id: str, decisions: list[dict[str, Any]]) -> dict[str, Any]:
         with connect() as conn:
