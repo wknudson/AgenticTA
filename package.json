@@ -26,7 +26,8 @@
     "eval:filing": "cd agents && node ../scripts/uv.mjs run python evals/filing_eval.py",
     "test-materials": "cd agents && node ../scripts/uv.mjs run python sample_data/build_test_materials.py",
     "library:reset": "cd agents && node ../scripts/uv.mjs run python scripts/reset_library.py",
-    "test-materials:check": "cd agents && node ../scripts/uv.mjs run python scripts/check_labels.py"
+    "test-materials:check": "cd agents && node ../scripts/uv.mjs run python scripts/check_labels.py",
+    "eval:materials": "cd agents && node ../scripts/uv.mjs run python evals/materials_eval.py"
   },
   "dependencies": {
     "bcrypt": "^5.1.1",

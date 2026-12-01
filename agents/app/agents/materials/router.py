@@ -1,41 +1,298 @@
+"""Materials-update API.  Owner: Logan.
+
+    POST /agents/materials/run               {class_id, instruction, mode?, wait?} -> {thread_id} (runs in the background)
+    POST /agents/materials/demo?class_id=     offline run (no keys): moves the Unit 3 quiz a week, pauses for approval
+    GET  /agents/materials/runs?class_id=     recent instructions
+    GET  /agents/materials/runs/{thread_id}   plan (todos), steps, revisions with side-by-side diffs, assignment changes, usage
+    GET  /agents/materials/revisions/{id}/docx   the new version as .docx
+    POST /agents/materials/revisions/{id}/revert teacher undo: put the previous version back
+
+Approve / reject goes through the shared Approvals API (/agents/approvals/{id}/decide), so the
+Approvals tab and this panel show the same rows.
+"""
 from __future__ import annotations
 
+import json
+import threading
+import uuid
+from datetime import date, datetime
+from typing import Any, Literal
+
 from fastapi import HTTPException, Query
-from pydantic import BaseModel
+from fastapi.responses import FileResponse
+from langchain_core.messages import AIMessage, ToolMessage
+from pydantic import BaseModel, Field
 
-from app.shared import library
+from app.shared import approvals, library
 from app.shared.agent_router import make_router, require_models
+from app.shared.db import connect, now_iso
+from app.shared.hitl import checkpointer
+from app.shared.llm import model_spec
+from app.shared.settings import FILES_DIR
 
-from .agent import build_agent, demo_script, runner
+from .agent import DEMO_INSTRUCTION, demo_planner, demo_targets, finish_run, record_run, runner, build_agent
+from .documents import full_text, side_by_side
+from .tools import DOCX_MIME, tool_json
 
 router = make_router("materials")
 
 
 class RunIn(BaseModel):
     class_id: int
-    instruction: str
+    instruction: str = Field(min_length=3, max_length=2000)
+    mode: Literal["workers", "solo"] = "workers"
+    wait: bool = False  # True: block until the run pauses or finishes (evals, scripts)
+
+
+def _graph_input(instruction: str) -> dict[str, Any]:
+    return {"messages": [("user", f"Today is {date.today().isoformat()}.\nInstruction: {instruction}")]}
+
+
+def _execute(thread_id: str, class_id: int, instruction: str, mode: str) -> dict[str, Any]:
+    try:
+        result = runner.run(_graph_input(instruction), class_id=class_id, thread_id=thread_id, mode=mode)
+    except Exception as e:  # noqa: BLE001  (shown to the teacher in the panel)
+        finish_run(thread_id, error=f"{type(e).__name__}: {e}")
+        raise
+    finish_run(thread_id, result)
+    return result
 
 
 @router.post("/run")
 def run(body: RunIn):
     require_models("materials", "planner", "editor")
-    return runner.run(
-        {"messages": [("user", f"Class id: {body.class_id}. Instruction: {body.instruction}")]},
-        class_id=body.class_id,
-    )
+    thread_id = f"materials-{uuid.uuid4().hex[:12]}"
+    record_run(thread_id, body.class_id, body.instruction.strip(), body.mode)
+    if body.wait:
+        return {"thread_id": thread_id, **_execute(thread_id, body.class_id, body.instruction.strip(), body.mode)}
+
+    def background() -> None:
+        try:
+            _execute(thread_id, body.class_id, body.instruction.strip(), body.mode)
+        except Exception:  # noqa: BLE001  already recorded by _execute
+            pass
+
+    threading.Thread(target=background, name=thread_id, daemon=True).start()
+    return {"thread_id": thread_id, "status": "running"}
 
 
 @router.post("/demo")
 def demo(class_id: int = Query(...)):
-    """Offline: needs at least one filed document (run the Filing demo first)."""
-    files = library.list_files(class_id)
-    if not files:
-        raise HTTPException(409, "The library is empty. Run the Filing demo or upload a file first.")
-    script = demo_script(class_id, files[0].file_id)
-    # The scripted model can't know the new draft's id ahead of time, so peek at the next id.
-    from app.shared.db import connect
+    """Offline (no API keys): 'Push the Unit 3 quiz back one week' across every document that
+    mentions it.  Run the Library demo first so the sample course is filed."""
+    file_ids, assignment_ids = demo_targets(class_id)
+    if not file_ids:
+        raise HTTPException(409, "No document mentions the Unit 3 quiz (2026-11-12). Run the Library demo first.")
+    thread_id = f"materials-{uuid.uuid4().hex[:12]}"
+    record_run(thread_id, class_id, DEMO_INSTRUCTION, "offline")
+    graph = build_agent("offline", planner=demo_planner(file_ids, assignment_ids))
+    try:
+        result = runner.run(_graph_input(DEMO_INSTRUCTION), class_id=class_id, thread_id=thread_id, graph=graph)
+    except Exception as e:
+        finish_run(thread_id, error=str(e))
+        raise
+    finish_run(thread_id, result)
+    return {"thread_id": thread_id, **result}
+
+
+# ---------------------------------------------------------------- reading runs
+@router.get("/runs")
+def runs(class_id: int, limit: int = 20):
     with connect() as conn:
-        next_id = conn.execute("SELECT COALESCE(MAX(file_id), 0) + 1 FROM library_files").fetchone()[0]
-    script[2].tool_calls[0]["args"]["draft_file_id"] = next_id
-    return runner.run({"messages": [("user", "Offline demo: move the Unit 3 quiz back a week")]},
-                      class_id=class_id, graph=build_agent(script=script))
+        rows = conn.execute("SELECT * FROM materials_runs WHERE class_id = ? ORDER BY created_at DESC LIMIT ?",
+                            (class_id, limit)).fetchall()
+    return {"runs": [dict(r) for r in rows]}
+
+
+def _clip(v: Any, n: int = 160) -> Any:
+    if isinstance(v, str):
+        return v if len(v) <= n else v[:n] + "…"
+    if isinstance(v, list):
+        return [_clip(x, n) for x in v[:12]] + ([f"… {len(v) - 12} more"] if len(v) > 12 else [])
+    if isinstance(v, dict):
+        return {k: _clip(x, n) for k, x in v.items()}
+    return v
+
+
+def _result_line(name: str, content: str, edited: bool = False) -> str:
+    data = tool_json(content)
+    if data is None:
+        return _clip(str(content), 240)
+    if isinstance(data, dict) and "error" in data:
+        return f"error: {data['error']}"
+    if name in ("list_files", "list_assignments", "search_library") and isinstance(data, list):
+        noun = {"list_files": "files", "list_assignments": "assignments", "search_library": "passages"}[name]
+        return f"{len(data)} {noun}"
+    if name == "shift_dates" and isinstance(data, list):
+        return ", ".join(f"{d.get('old')} → {d.get('new')}" for d in data if "new" in d)
+    if name == "draft_revision" and isinstance(data, dict):
+        extra = f", {len(data.get('warnings') or [])} warning(s)" if data.get("warnings") else ""
+        return f"draft v{data.get('version')} of “{data.get('title')}”: {data.get('edits_applied')} edit(s){extra}"
+    if name == "read_file" and isinstance(data, dict):
+        return f"read “{data.get('title')}” ({data.get('chars')} chars)"
+    if name == "apply_revision" and isinstance(data, dict):
+        return f"applied version {data.get('version')}"
+    if name == "update_assignment" and isinstance(data, dict):
+        due = (data.get("after") or {}).get("due_date")
+        return f"updated “{data.get('name')}”" + (f", due {due[:10]}" if due else "") + (" (teacher's edit)" if edited else "")
+    return _clip(content, 240)
+
+
+def _steps(messages: list[Any]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    results = {m.tool_call_id: m for m in messages if isinstance(m, ToolMessage)}
+    steps, usage = [], {"input_tokens": 0, "output_tokens": 0, "calls": 0}
+    for m in messages:
+        if not isinstance(m, AIMessage):
+            continue
+        u = m.usage_metadata or {}
+        usage["input_tokens"] += u.get("input_tokens", 0)
+        usage["output_tokens"] += u.get("output_tokens", 0)
+        usage["calls"] += 1
+        text = m.content if isinstance(m.content, str) else " ".join(
+            b.get("text", "") for b in m.content if isinstance(b, dict) and b.get("type") == "text")
+        if text.strip():
+            steps.append({"kind": "message", "text": text.strip()})
+        for tc in m.tool_calls:
+            res = results.get(tc["id"])
+            rejected = res is not None and res.status == "error" and "rejected" in str(res.content)
+            status = "pending" if res is None else ("rejected" if rejected else ("error" if res.status == "error" else "done"))
+            payload = tool_json(res.content) if res is not None else None
+            if status == "done" and isinstance(payload, dict) and "error" in payload:
+                status = "error"
+            edited = res is not None and "human reviewer replaced" in str(res.content)
+            steps.append({"kind": "tool", "id": tc["id"], "tool": tc["name"],
+                          "args": _clip({k: v for k, v in tc["args"].items() if k != "todos"}),
+                          "status": status,
+                          "result": None if res is None else (
+                              str(res.content) if rejected else _result_line(tc["name"], res.content, edited))})
+    return steps, usage
+
+
+def _seconds(rows: list[Any]) -> float:
+    total = 0.0
+    for r in rows:
+        if r["finished_at"]:
+            a = datetime.fromisoformat(r["started_at"].replace("Z", "+00:00"))
+            b = datetime.fromisoformat(r["finished_at"].replace("Z", "+00:00"))
+            total += (b - a).total_seconds()
+    return round(total, 2)
+
+
+def run_detail(thread_id: str) -> dict[str, Any]:
+    with connect() as conn:
+        run_row = conn.execute("SELECT * FROM materials_runs WHERE thread_id = ?", (thread_id,)).fetchone()
+        if run_row is None:
+            raise HTTPException(404, "run not found")
+        revs = conn.execute("SELECT * FROM material_revisions WHERE thread_id = ? ORDER BY revision_id",
+                            (thread_id,)).fetchall()
+        changes = conn.execute("SELECT * FROM material_assignment_changes WHERE thread_id = ? ORDER BY change_id",
+                               (thread_id,)).fetchall()
+        agent_rows = conn.execute("SELECT started_at, finished_at FROM agent_runs WHERE thread_id = ?",
+                                  (thread_id,)).fetchall()
+    cp = checkpointer().get_tuple({"configurable": {"thread_id": thread_id}})
+    values = cp.checkpoint.get("channel_values", {}) if cp else {}
+    steps, planner_usage = _steps(values.get("messages") or [])
+    rows = [a for a in approvals.list_approvals(class_id=run_row["class_id"], status=None, agent="materials")
+            if a["thread_id"] == thread_id]
+    by_draft = {a["action_args"].get("draft_file_id"): a for a in rows if a["action_name"] == "apply_revision"}
+
+    revisions = []
+    for r in revs:
+        draft, base = library.get_file(r["draft_file_id"]), library.get_file(r["base_file_id"])
+        if draft is None or base is None:
+            continue
+        appr = by_draft.get(r["draft_file_id"])
+        revisions.append({
+            "revision_id": r["revision_id"], "draft_file_id": r["draft_file_id"], "base_file_id": r["base_file_id"],
+            "title": draft.title or draft.original_name, "file_name": draft.original_name,
+            "base_file_name": base.original_name, "unit": draft.unit, "doc_type": draft.doc_type,
+            "version": draft.version, "base_version": base.version, "status": r["status"],
+            "summary": r["summary"], "instructions": r["instructions"],
+            "date_changes": json.loads(r["date_changes"]), "edits": json.loads(r["edits_json"]),
+            "failed": json.loads(r["failed_json"]), "warnings": json.loads(r["warnings_json"]),
+            "editor": r["editor"], "docx_layout": r["docx_layout"],
+            "usage": {"input_tokens": r["input_tokens"], "output_tokens": r["output_tokens"], "latency_ms": r["latency_ms"]},
+            "approval": None if appr is None else {"approval_id": appr["approval_id"], "status": appr["status"],
+                                                   "allowed_decisions": appr["allowed_decisions"]},
+            "diff": side_by_side(full_text(r["base_file_id"]), full_text(r["draft_file_id"])),
+        })
+
+    applied = {c["assignment_id"]: c for c in changes}
+    assignment_changes = []
+    with connect() as conn:
+        for a in rows:
+            if a["action_name"] != "update_assignment":
+                continue
+            aid = a["action_args"].get("assignment_id")
+            cur = conn.execute("SELECT assignment_id, assignment_name, due_date, description, max_points FROM assignments "
+                               "WHERE assignment_id = ?", (aid,)).fetchone()
+            done = applied.get(aid)
+            assignment_changes.append({
+                "approval_id": a["approval_id"], "status": a["status"], "allowed_decisions": a["allowed_decisions"],
+                "description": a["description"], "proposed": a["action_args"],
+                "decision": a["decision"], "assignment": dict(cur) if cur else None,
+                "before": json.loads(done["before_json"]) if done else None,
+                "after": json.loads(done["after_json"]) if done else None,
+            })
+
+    editor_usage = {"input_tokens": sum(r["input_tokens"] or 0 for r in revs),
+                    "output_tokens": sum(r["output_tokens"] or 0 for r in revs),
+                    "calls": len([r for r in revs if r["editor"] not in ("planner", "offline")]),
+                    "latency_ms": sum(r["latency_ms"] or 0 for r in revs)}
+    mode = run_row["mode"]
+    models = {}
+    if mode != "offline":
+        p = model_spec("materials", "planner")
+        models["planner"] = f"{p['provider']}:{p['model']}"
+        if mode == "workers":
+            e = model_spec("materials", "editor")
+            models["editor"] = f"{e['provider']}:{e['model']}"
+    return {
+        **dict(run_row),
+        "todos": values.get("todos") or [],
+        "steps": steps,
+        "revisions": revisions,
+        "assignment_changes": assignment_changes,
+        "pending_approvals": sum(1 for a in rows if a["status"] == "pending"),
+        "usage": {"planner": planner_usage, "editor": editor_usage, "agent_seconds": _seconds(agent_rows),
+                  "models": models},
+    }
+
+
+@router.get("/runs/{thread_id}")
+def get_run(thread_id: str):
+    return run_detail(thread_id)
+
+
+# ---------------------------------------------------------------- versions
+def _revision(draft_file_id: int) -> Any:
+    with connect() as conn:
+        r = conn.execute("SELECT * FROM material_revisions WHERE draft_file_id = ?", (draft_file_id,)).fetchone()
+    if r is None:
+        raise HTTPException(404, "revision not found")
+    return r
+
+
+@router.get("/revisions/{draft_file_id}/docx")
+def download_docx(draft_file_id: int):
+    _revision(draft_file_id)
+    f, rel = library.get_file(draft_file_id), library.stored_path(draft_file_id)
+    if f is None or rel is None or not (FILES_DIR / rel).is_file():
+        raise HTTPException(404, "file not found")
+    return FileResponse(FILES_DIR / rel, filename=f.original_name, media_type=DOCX_MIME)
+
+
+@router.post("/revisions/{draft_file_id}/revert")
+def revert(draft_file_id: int):
+    """Teacher action (not the agent): archive an applied revision and make the version it
+    replaced current again.  Nothing is deleted."""
+    r = _revision(draft_file_id)
+    with connect() as conn:
+        d = conn.execute("SELECT status FROM library_files WHERE file_id = ?", (draft_file_id,)).fetchone()
+        if r["status"] != "applied" or d is None or d["status"] != "filed":
+            raise HTTPException(409, "only the current, applied version can be reverted")
+        conn.execute("UPDATE library_files SET status = 'archived' WHERE file_id = ?", (draft_file_id,))
+        conn.execute("UPDATE library_files SET status = 'filed' WHERE file_id = ?", (r["base_file_id"],))
+        conn.execute("UPDATE material_revisions SET status = 'reverted', decided_at = ? WHERE draft_file_id = ?",
+                     (now_iso(), draft_file_id))
+    return {"reverted": draft_file_id, "current": r["base_file_id"]}
