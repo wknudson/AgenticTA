@@ -5,6 +5,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.shared import checkin as ck
+from app.shared.auth import Actor
 from app.shared.db import connect
 from app.shared.student_auth import (InvalidToken, checkin_for_student, current_student, issue_student_token,
                                      verify_student_token)
@@ -21,7 +22,7 @@ def test_student_token_round_trip_and_tampering():
         verify_student_token(issue_student_token(7, ttl_seconds=-5))
     with pytest.raises(HTTPException):
         current_student(None)
-    assert current_student(f"Bearer {token}") == 7
+    assert current_student(Actor("student", 7)) == 7
 
 
 def test_checkin_access_rules(client):

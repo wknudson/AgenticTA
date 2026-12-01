@@ -5,8 +5,9 @@
  * ClassTabs.tsx places them around these.
  */
 import React from 'react';
-import { CalendarDays, FolderOpen, Inbox, Lightbulb, RefreshCw, type LucideIcon } from 'lucide-react';
+import { CalendarDays, FolderOpen, Gamepad2, Inbox, Lightbulb, RefreshCw, type LucideIcon } from 'lucide-react';
 import ApprovalsInbox from './ApprovalsInbox';
+import GamesPanel from './GamesPanel';
 import InsightsPanel from './InsightsPanel';
 import LibraryPanel from './LibraryPanel';
 import MaterialsPanel from './MaterialsPanel';
@@ -15,6 +16,7 @@ import SchedulerPanel from './SchedulerPanel';
 export interface AgentPanelProps {
   classId: number;
   teacherId: number;
+  teacherToken?: string;
   /**
    * Navigation: open "New check-in" with this Library unit preselected (null = no preference)
    * and, optionally, this lesson day (YYYY-MM-DD). App.tsx wires these.
@@ -36,7 +38,7 @@ export interface AgentTab {
   component: React.FC<AgentPanelProps>;
 }
 
-/** In tab order; Check-ins (CHECKINS) sits between Calendar and Insights. */
+/** In tab order; Check-ins (CHECKINS) sits between Calendar and Games. */
 export const AGENT_TABS: AgentTab[] = [
   {
     view: 'AGENT_LIBRARY', label: 'Library', icon: FolderOpen, component: LibraryPanel,
@@ -45,6 +47,10 @@ export const AGENT_TABS: AgentTab[] = [
   {
     view: 'AGENT_SCHEDULER', label: 'Calendar', icon: CalendarDays, component: SchedulerPanel,
     blurb: 'Builds the class calendar from your files and suggests a lesson day for each check-in.',
+  },
+  {
+    view: 'AGENT_GAMES', label: 'Games', icon: Gamepad2, component: GamesPanel,
+    blurb: 'Makes extra study games on any topic for students to practice with, and shows which cards they miss.',
   },
   {
     view: 'AGENT_INSIGHTS', label: 'Insights', icon: Lightbulb, component: InsightsPanel,

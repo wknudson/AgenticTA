@@ -24,6 +24,7 @@ from .db import connect, now_iso
 from .llm import MissingApiKey
 from .settings import CHECKPOINT_DB_PATH
 from .tracing import agent_trace
+from .scope import class_scope
 
 _checkpointer: SqliteSaver | None = None
 
@@ -129,7 +130,7 @@ class HitlRunner:
                 (self.agent, class_id, thread_id),
             ).lastrowid
         try:
-            with agent_trace(self.agent, class_id=class_id):
+            with class_scope(class_id), agent_trace(self.agent, class_id=class_id):
                 result = graph.invoke(graph_input, config=config)
         except Exception as e:
             self._finish(run_id, "error", str(e))

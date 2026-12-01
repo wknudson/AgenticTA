@@ -59,6 +59,8 @@ export interface UserSession {
   email?: string;
   /** Bearer token for /api/admin/* (role ADMIN only) */
   adminToken?: string;
+  /** Bearer token for teacher-only APIs. */
+  teacherToken?: string;
 }
 
 export interface Assignment {

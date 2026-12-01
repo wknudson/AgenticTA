@@ -1,11 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { agentsFetch } from '../../services/agentsApi';
-import { API_BASE } from '../../services/api';
+import { agentsFetch, downloadAgentFile } from '../../services/agentsApi';
 import MonthCalendar from './calendar/MonthCalendar';
 import { CalendarEvent, Term, kindLabel, kindStyle, longDate, shortDate, startingMonth, todayISO } from './calendar/calendarUtils';
 
 /** Student view: published events only, as a compact month plus what's coming up next. */
-export default function StudentCalendar({ classId }: { classId: number }) {
+export default function StudentCalendar({ classId, token }: { classId: number; token: string }) {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [term, setTerm] = useState<Term | null>(null);
   const [month, setMonth] = useState('');
@@ -18,15 +17,15 @@ export default function StudentCalendar({ classId }: { classId: number }) {
     const signal = controller.signal;
     setLoading(true); setError(''); setEvents([]); setSelected(null);
     Promise.all([
-      agentsFetch<{ events: CalendarEvent[] }>(`/scheduler/events?class_id=${classId}&status=published`, { signal }),
-      agentsFetch<{ term: Term | null }>(`/scheduler/term?class_id=${classId}`, { signal }).catch(() => ({ term: null })),
+      agentsFetch<{ events: CalendarEvent[] }>(`/scheduler/events?class_id=${classId}&status=published`, { signal, headers: { Authorization: `Bearer ${token}` } }),
+      agentsFetch<{ term: Term | null }>(`/scheduler/term?class_id=${classId}`, { signal, headers: { Authorization: `Bearer ${token}` } }).catch(() => ({ term: null })),
     ]).then(([e, t]) => {
       if (signal.aborted) return;
       setEvents(e.events); setTerm(t.term); setMonth(startingMonth(t.term, e.events));
     }).catch(() => { if (!signal.aborted) setError('The class calendar is unavailable right now.'); })
       .finally(() => { if (!signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [classId]);
+  }, [classId, token]);
 
   const today = todayISO();
   const upcoming = useMemo(() => events.filter((e) => e.date >= today).slice(0, 5), [events, today]);
@@ -37,7 +36,10 @@ export default function StudentCalendar({ classId }: { classId: number }) {
     <section className="bg-white border border-gray-200 rounded-2xl p-5">
       <div className="flex justify-between gap-3 mb-3">
         <h2 className="font-semibold">Class calendar</h2>
-        {events.length > 0 && <a className="text-sm underline" href={`${API_BASE}/agents/scheduler/calendar.ics?class_id=${classId}`}>Add to my calendar</a>}
+        {events.length > 0 && <button type="button" className="text-sm underline" onClick={() => {
+          void downloadAgentFile(`/scheduler/calendar.ics?class_id=${classId}`, 'class-calendar.ics', token)
+            .catch((err) => setError(err instanceof Error ? err.message : 'Download failed.'));
+        }}>Add to my calendar</button>}
       </div>
       {loading && <p className="text-sm">Loading calendar…</p>}
       {error && <p role="status" className="text-sm text-gray-600">{error}</p>}

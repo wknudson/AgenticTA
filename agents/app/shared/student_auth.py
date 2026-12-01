@@ -1,14 +1,4 @@
-"""Student login for the agents service: verifies the same JWT that Express issues.
-
-Express signs student tokens in backend/auth/studentToken.ts with HS256 and
-STUDENT_JWT_SECRET (or JWT_SECRET, or a dev default). The project .env is loaded into the
-environment by settings.py, so both services see the same secret.
-
-HS256 verification is a few lines of stdlib (hmac + base64), so there's no new dependency.
-
-    @router.get("/checkin/{assignment_id}")
-    def state(assignment_id: int, student_id: int = Depends(current_student)): ...
-"""
+"""Student sessions are verified by Express; local JWT helpers support offline tests."""
 from __future__ import annotations
 
 import base64
@@ -16,15 +6,18 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 import time
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import Header, HTTPException
+from fastapi import Depends, HTTPException
+
+from .auth import Actor, authenticate
 
 from .db import connect
 
-DEV_SECRET = "dev-student-secret-change-me"  # same fallback as backend/auth/studentToken.ts
+DEV_SECRET = secrets.token_hex(32)  # Process-local test token fallback
 
 
 def _secret() -> bytes:
@@ -74,15 +67,11 @@ def issue_student_token(student_id: int, ttl_seconds: int = 3600) -> str:
     return f"{header}.{payload}.{sig}"
 
 
-def current_student(authorization: str | None = Header(default=None)) -> int:
-    """FastAPI dependency: the logged-in student's id (401 otherwise)."""
-    scheme, _, token = (authorization or "").partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        raise HTTPException(401, "Missing student auth token")
-    try:
-        return verify_student_token(token.strip())
-    except InvalidToken as exc:
-        raise HTTPException(401, "Invalid or expired student token") from exc
+def current_student(actor: Actor = Depends(authenticate)) -> int:
+    """Use the same verified identity as the service authorization dependency."""
+    if not isinstance(actor, Actor) or actor.role != "student":
+        raise HTTPException(401, "A student session is required")
+    return actor.user_id
 
 
 def _past(iso: str | None) -> bool:

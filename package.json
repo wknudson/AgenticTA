@@ -21,6 +21,7 @@
     "db:seed-metrics": "node --import tsx backend/db/seed-metrics.ts",
     "typecheck": "tsc -p backend/tsconfig.json --noEmit && tsc -p frontend/tsconfig.json --noEmit",
     "test:agents": "cd agents && node ../scripts/uv.mjs run pytest -q",
+    "test:games": "node --import tsx --test backend/tests/games.test.ts frontend/tests/matching.test.ts",
     "env": "node scripts/init-env.mjs",
     "sample-course": "cd agents && node ../scripts/uv.mjs run python sample_data/build_sample_course.py",
     "eval:filing": "cd agents && node ../scripts/uv.mjs run python evals/filing_eval.py",

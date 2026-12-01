@@ -48,10 +48,23 @@ export type RunResult =
   | { status: 'done'; thread_id: string; output: string | null }
   | Record<string, unknown>;
 
+function sessionHeaders(init?: RequestInit): Headers {
+  const headers = new Headers(init?.headers);
+  if (!headers.has('Authorization')) {
+    try {
+      const session = JSON.parse(localStorage.getItem('lyrning_session') || '{}');
+      const token = session.role === 'TEACHER' ? session.teacherToken : session.role === 'ADMIN' ? session.adminToken : undefined;
+      if (typeof token === 'string' && token) headers.set('Authorization', `Bearer ${token}`);
+    } catch { /* The server returns an authentication error for a missing session. */ }
+  }
+  if (!(init?.body instanceof FormData)) headers.set('Content-Type', 'application/json');
+  return headers;
+}
+
 export async function agentsFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}/agents${path}`, {
     ...init,
-    headers: init?.body instanceof FormData ? init.headers : { 'Content-Type': 'application/json', ...init?.headers },
+    headers: sessionHeaders(init),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -59,6 +72,17 @@ export async function agentsFetch<T>(path: string, init?: RequestInit): Promise<
     throw new Error(typeof detail === 'string' ? detail : `Agents service error ${res.status}`);
   }
   return body as T;
+}
+
+export async function downloadAgentFile(path: string, filename: string, token?: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/agents${path}`, {
+    headers: sessionHeaders(token ? { headers: { Authorization: `Bearer ${token}` } } : undefined),
+  });
+  if (!res.ok) throw new Error(`Could not download file (${res.status}). Sign in and try again.`);
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement('a');
+  link.href = url; link.download = filename; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export const getAgentsHealth = () => agentsFetch<AgentsHealth>('/health');
@@ -75,7 +99,7 @@ export const decideApproval = (
 ) =>
   agentsFetch<{ status: string; result?: RunResult }>(`/approvals/${approvalId}/decide`, {
     method: 'POST',
-    body: JSON.stringify({ ...decision, decided_by: 'teacher', role: 'teacher' }),
+    body: JSON.stringify(decision),
   });
 
 // ---------------------------------------------------------------- Flipped classroom (teacher side)

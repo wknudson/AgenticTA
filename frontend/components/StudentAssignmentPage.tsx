@@ -3,6 +3,7 @@ import Logo from './Logo';
 import { fetchStudentAssignment, StudentAssignmentError, type StudentAssignmentPayload } from '../services/api';
 import { isCheckinAssignment } from '../services/checkinApi';
 import StudentCalendar from './agents/StudentCalendar';
+import StudentGames from './agents/StudentGames';
 import CheckinFlow from './student/checkin/CheckinFlow';
 
 const STUDENT_SESSION_KEY = 'lyrning_student_session';
@@ -111,9 +112,13 @@ const StudentAssignmentPage: React.FC<StudentAssignmentPageProps> = ({ classId, 
             token={session?.token ?? ''}
             loginHref={`/student/login?class=${classId}&assignment=${assignmentId}`}
           />
+          {/* Extra practice games the teacher published on their own (Study games tab). */}
+          <div className="mt-6 bg-gray-50 border border-gray-200 rounded-2xl p-6">
+            <StudentGames classId={classId} token={session?.token ?? ''} />
+          </div>
         </main>
         <aside className="min-w-0 h-fit">
-          <StudentCalendar classId={classId} />
+          <StudentCalendar classId={classId} token={session?.token ?? ''} />
         </aside>
       </div>
     </Frame>

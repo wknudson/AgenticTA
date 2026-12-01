@@ -11,12 +11,13 @@ import importlib
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .shared import approvals
+from .shared.auth import Actor, authenticate, authorize_request, validate_approval_edit
 from .shared.agent_router import agent_info
 from .shared.db import init_db
 from .shared.llm import MissingApiKey
@@ -37,7 +38,8 @@ async def lifespan(_: FastAPI):
             m.on_shutdown()
 
 
-app = FastAPI(title="AgenticTA agents", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="AgenticTA agents", version="0.1.0", lifespan=lifespan,
+              dependencies=[Depends(authorize_request)])
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -81,10 +83,15 @@ class DecisionIn(BaseModel):
 
 
 @app.post("/agents/approvals/{approval_id}/decide")
-def decide(approval_id: int, body: DecisionIn):
+def decide(approval_id: int, body: DecisionIn, actor: Actor = Depends(authenticate)):
     try:
+        if body.type == "edit" and body.edited_args is not None:
+            row = approvals.get(approval_id)
+            if row is None:
+                raise LookupError("Approval not found")
+            body.edited_args = validate_approval_edit(row["action_args"], body.edited_args)
         return approvals.decide(approval_id, body.type, edited_args=body.edited_args, message=body.message,
-                                decided_by=body.decided_by, role=body.role)
+                                decided_by=f"{actor.role}:{actor.user_id}", role=actor.role)
     except approvals.ResumeFailed as e:
         if e.still_waiting:
             raise HTTPException(503, f"Couldn't carry out the decision: {e}. It's still pending, so you can try again.")

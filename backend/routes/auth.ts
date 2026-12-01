@@ -5,6 +5,7 @@ import { query } from '../db/connection.js';
 import { LoginRequest, LoginResponse, Student, Teacher } from '../types.js';
 import { issueStudentToken } from '../auth/studentToken.js';
 import { issueAdminToken } from '../auth/adminToken.js';
+import { issueTeacherToken } from '../auth/teacherToken.js';
 
 const router = express.Router();
 
@@ -84,6 +85,7 @@ router.post('/login', async (req: express.Request, res: express.Response) => {
       firstName: user.first_name,
       lastName: user.last_name,
       email: user.email,
+      ...(userType === 'teacher' ? { teacherToken: issueTeacherToken(Number(user.id)) } : {}),
     };
 
     res.json(response);

@@ -7,6 +7,8 @@ import authRoutes from './routes/auth.js';
 import classesRoutes from './routes/classes.js';
 import studentRoutes from './routes/student.js';
 import adminRoutes from './routes/admin.js';
+import teacherRoutes from './routes/teacher.js';
+import agentSessionRoutes from './routes/agentSession.js';
 import { runMigrations } from './db/migrate.js';
 
 dotenv.config();
@@ -18,9 +20,11 @@ app.use(cors());
 app.use(express.json());
 
 app.use('/api/auth', authRoutes);
+app.use('/api/auth', agentSessionRoutes);
 app.use('/api/classes', classesRoutes);
 app.use('/api/student', studentRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/teacher', teacherRoutes);
 
 app.get('/health', (req, res) => {
   res.json({ status: 'Server is running' });

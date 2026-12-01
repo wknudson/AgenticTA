@@ -556,6 +556,60 @@ export async function fetchStudentAssignment(
   return data;
 }
 
+/** Published practice content available to the signed-in student. */
+export type StudentStudyActivity = {
+  activityId: number;
+  assignmentId: number | null;
+  unit: string | null;
+  kind: string;
+  title: string;
+  items: Array<{ front: string; back: string }>;
+};
+
+export async function fetchStudentGames(classId: number, token: string): Promise<StudentStudyActivity[]> {
+  const res = await fetch(`${API_BASE}/api/student/games/${classId}`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = await res.json();
+  if (!res.ok || !data?.success) throw new Error(data?.error || 'Failed to load study games');
+  return data.activities as StudentStudyActivity[];
+}
+
+export async function submitStudentGameRatings(
+  classId: number,
+  activityId: number,
+  token: string,
+  ratings: Array<{ itemIndex: number; known: boolean } | { itemIndex: number; answer: string }>,
+): Promise<Array<{ itemIndex: number; correct: boolean }>> {
+  const res = await fetch(`${API_BASE}/api/student/games/${classId}/${activityId}/responses`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ ratings }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data?.success) throw new Error(data?.error || 'Failed to save study rating');
+  return data.results;
+}
+
+export type TeacherGameItemInsight = {
+  itemIndex: number;
+  prompt: string;
+  responses: number;
+  knowIt: number;
+  practiceAgain: number;
+};
+
+export async function fetchTeacherGameInsights(
+  classId: number,
+  activityId: number,
+  teacherToken: string,
+): Promise<TeacherGameItemInsight[]> {
+  const res = await fetch(`${API_BASE}/api/teacher/classes/${classId}/games/${activityId}/insights`, {
+    headers: { Authorization: `Bearer ${teacherToken}` },
+  });
+  const data = await res.json();
+  if (!res.ok || !data?.success) throw new Error(data?.error || 'Failed to load game insights');
+  return data.items as TeacherGameItemInsight[];
+}
+
 /** fetchStudentAssignment's error, with the HTTP status (404 = no such assignment any more). */
 export class StudentAssignmentError extends Error {
   constructor(message: string, public status: number) {

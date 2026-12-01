@@ -43,6 +43,7 @@ function loadStoredSession(): UserSession | null {
         adminToken: data.adminToken,
       };
     }
+    if (data.role === 'TEACHER' && typeof data.teacherToken !== 'string') return null;
     if (data.userId != null) return data as unknown as UserSession;
   } catch {
     // ignore
@@ -58,7 +59,7 @@ function getInitialView(): ViewState {
 }
 
 /** Views removed with the old graded assignments and the Study games tab. */
-const LEGACY_VIEWS = new Set<string>(['ASSIGNMENT_LIST', 'ASSIGNMENT_EDIT', 'ASSIGNMENT_CREATE_SUCCESS', 'VIEW_AS_STUDENT', 'AGENT_GAMES']);
+const LEGACY_VIEWS = new Set<string>(['ASSIGNMENT_LIST', 'ASSIGNMENT_EDIT', 'ASSIGNMENT_CREATE_SUCCESS', 'VIEW_AS_STUDENT']);
 
 function mapApiAssignmentToAssignment(row: {
   assignment_id: number;
@@ -583,6 +584,7 @@ const App: React.FC = () => {
             <Panel
               classId={selectedClass.class_id}
               teacherId={session.userId ?? 0}
+              teacherToken={session.teacherToken}
               onStartCheckin={(unit, lessonDate) => startCheckin(unit, lessonDate ?? null)}
               onOpenCheckin={(assignmentId) => openAssignmentPage(selectedClass.class_id, assignmentId)}
               onOpenBriefing={(assignmentId) => openBriefing(selectedClass.class_id, assignmentId)}
