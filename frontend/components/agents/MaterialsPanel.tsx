@@ -90,12 +90,12 @@ const MaterialsPanel: React.FC<AgentPanelProps> = ({ classId }) => {
     const id = selectedRef.current;
     if (!id) return;
     try {
-      const detail = await getRun(id);
+      const detail = await getRun(id, classId);
       if (selectedRef.current === id) setRun(detail);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, []);
+  }, [classId]);
 
   useEffect(() => {
     setSelected(null);

@@ -1,6 +1,5 @@
 /** Typed calls to the materials-update agent (agents/app/agents/materials/router.py).  Owner: Logan. */
-import { API_BASE } from '../../../services/api';
-import { agentsFetch } from '../../../services/agentsApi';
+import { agentsFetch, downloadAgentFile } from '../../../services/agentsApi';
 
 export type RunMode = 'workers' | 'solo' | 'offline';
 export type RunStatus = 'running' | 'waiting_for_approval' | 'done' | 'error';
@@ -117,9 +116,13 @@ export const startRun = (classId: number, instruction: string, mode: 'workers' |
 export const listRuns = (classId: number) =>
   agentsFetch<{ runs: MaterialsRunSummary[] }>(`/materials/runs?class_id=${classId}`);
 
-export const getRun = (threadId: string) => agentsFetch<MaterialsRun>(`/materials/runs/${encodeURIComponent(threadId)}`);
+// class_id on every call: the agents service only lets a teacher act in classes they own.
+export const getRun = (threadId: string, classId: number) =>
+  agentsFetch<MaterialsRun>(`/materials/runs/${encodeURIComponent(threadId)}?class_id=${classId}`);
 
 export const revertRevision = (draftFileId: number) =>
   agentsFetch<{ reverted: number; current: number }>(`/materials/revisions/${draftFileId}/revert`, { method: 'POST' });
 
-export const docxUrl = (draftFileId: number) => `${API_BASE}/agents/materials/revisions/${draftFileId}/docx`;
+/** The new version as .docx.  A fetch (not a plain link) so the teacher's session token is sent. */
+export const downloadRevisionDocx = (draftFileId: number, fileName: string) =>
+  downloadAgentFile(`/materials/revisions/${draftFileId}/docx`, fileName);

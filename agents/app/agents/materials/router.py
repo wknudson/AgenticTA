@@ -3,10 +3,12 @@
     POST /agents/materials/run               {class_id, instruction, mode?, wait?} -> {thread_id} (runs in the background)
     POST /agents/materials/demo?class_id=     offline run (no keys): moves the Unit 3 quiz a week, pauses for approval
     GET  /agents/materials/runs?class_id=     recent instructions
-    GET  /agents/materials/runs/{thread_id}   plan (todos), steps, revisions with side-by-side diffs, assignment changes, usage
-    GET  /agents/materials/revisions/{id}/docx   the new version as .docx
-    POST /agents/materials/revisions/{id}/revert teacher undo: put the previous version back
+    GET  /agents/materials/runs/{thread_id}?class_id=   plan (todos), steps, revisions with side-by-side diffs, assignment changes, usage
+    GET  /agents/materials/revisions/{file_id}/docx     the new version as .docx (file_id = the draft's library file)
+    POST /agents/materials/revisions/{file_id}/revert   teacher undo: put the previous version back
 
+Every route names its class (class_id, or a file_id the shared auth check resolves), because
+app/shared/auth.py only lets a teacher act in classes they own.
 Approve / reject goes through the shared Approvals API (/agents/approvals/{id}/decide), so the
 Approvals tab and this panel show the same rows.
 """
@@ -30,7 +32,7 @@ from app.shared.hitl import checkpointer
 from app.shared.llm import model_spec
 from app.shared.settings import FILES_DIR
 
-from .agent import DEMO_INSTRUCTION, demo_planner, demo_targets, finish_run, record_run, runner, build_agent
+from .agent import DEMO_INSTRUCTION, build_agent, demo_planner, demo_targets, record_run, runner
 from .documents import full_text, side_by_side
 from .tools import DOCX_MIME, tool_json
 
@@ -49,13 +51,8 @@ def _graph_input(instruction: str) -> dict[str, Any]:
 
 
 def _execute(thread_id: str, class_id: int, instruction: str, mode: str) -> dict[str, Any]:
-    try:
-        result = runner.run(_graph_input(instruction), class_id=class_id, thread_id=thread_id, mode=mode)
-    except Exception as e:  # noqa: BLE001  (shown to the teacher in the panel)
-        finish_run(thread_id, error=f"{type(e).__name__}: {e}")
-        raise
-    finish_run(thread_id, result)
-    return result
+    """MaterialsRunner.run records the outcome (or the error) in materials_runs for the panel."""
+    return runner.run(_graph_input(instruction), class_id=class_id, thread_id=thread_id, mode=mode)
 
 
 @router.post("/run")
@@ -69,7 +66,7 @@ def run(body: RunIn):
     def background() -> None:
         try:
             _execute(thread_id, body.class_id, body.instruction.strip(), body.mode)
-        except Exception:  # noqa: BLE001  already recorded by _execute
+        except Exception:  # noqa: BLE001  already recorded by MaterialsRunner.run
             pass
 
     threading.Thread(target=background, name=thread_id, daemon=True).start()
@@ -86,12 +83,7 @@ def demo(class_id: int = Query(...)):
     thread_id = f"materials-{uuid.uuid4().hex[:12]}"
     record_run(thread_id, class_id, DEMO_INSTRUCTION, "offline")
     graph = build_agent("offline", planner=demo_planner(file_ids, assignment_ids))
-    try:
-        result = runner.run(_graph_input(DEMO_INSTRUCTION), class_id=class_id, thread_id=thread_id, graph=graph)
-    except Exception as e:
-        finish_run(thread_id, error=str(e))
-        raise
-    finish_run(thread_id, result)
+    result = runner.run(_graph_input(DEMO_INSTRUCTION), class_id=class_id, thread_id=thread_id, graph=graph)
     return {"thread_id": thread_id, **result}
 
 
@@ -178,11 +170,13 @@ def _seconds(rows: list[Any]) -> float:
     return round(total, 2)
 
 
-def run_detail(thread_id: str) -> dict[str, Any]:
+def run_detail(thread_id: str, class_id: int | None = None) -> dict[str, Any]:
     with connect() as conn:
         run_row = conn.execute("SELECT * FROM materials_runs WHERE thread_id = ?", (thread_id,)).fetchone()
         if run_row is None:
             raise HTTPException(404, "run not found")
+        if class_id is not None and run_row["class_id"] != class_id:
+            raise HTTPException(404, "run not found in this class")
         revs = conn.execute("SELECT * FROM material_revisions WHERE thread_id = ? ORDER BY revision_id",
                             (thread_id,)).fetchall()
         changes = conn.execute("SELECT * FROM material_assignment_changes WHERE thread_id = ? ORDER BY change_id",
@@ -260,8 +254,9 @@ def run_detail(thread_id: str) -> dict[str, Any]:
 
 
 @router.get("/runs/{thread_id}")
-def get_run(thread_id: str):
-    return run_detail(thread_id)
+def get_run(thread_id: str, class_id: int = Query(...)):
+    """class_id is required so the shared auth check knows whose class this is."""
+    return run_detail(thread_id, class_id)
 
 
 # ---------------------------------------------------------------- versions
@@ -273,8 +268,10 @@ def _revision(draft_file_id: int) -> Any:
     return r
 
 
-@router.get("/revisions/{draft_file_id}/docx")
-def download_docx(draft_file_id: int):
+@router.get("/revisions/{file_id}/docx")
+def download_docx(file_id: int):
+    """{file_id} is the draft version's library file (the shared auth check resolves its class)."""
+    draft_file_id = file_id
     _revision(draft_file_id)
     f, rel = library.get_file(draft_file_id), library.stored_path(draft_file_id)
     if f is None or rel is None or not (FILES_DIR / rel).is_file():
@@ -282,10 +279,11 @@ def download_docx(draft_file_id: int):
     return FileResponse(FILES_DIR / rel, filename=f.original_name, media_type=DOCX_MIME)
 
 
-@router.post("/revisions/{draft_file_id}/revert")
-def revert(draft_file_id: int):
+@router.post("/revisions/{file_id}/revert")
+def revert(file_id: int):
     """Teacher action (not the agent): archive an applied revision and make the version it
-    replaced current again.  Nothing is deleted."""
+    replaced current again.  Nothing is deleted.  {file_id} is the applied revision's file."""
+    draft_file_id = file_id
     r = _revision(draft_file_id)
     with connect() as conn:
         d = conn.execute("SELECT status FROM library_files WHERE file_id = ?", (draft_file_id,)).fetchone()

@@ -30,7 +30,8 @@ Middleware, outermost first:
 from __future__ import annotations
 
 import json
-from typing import Any
+import uuid
+from typing import Any, Sequence
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
@@ -45,6 +46,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
+from app.shared import approvals
 from app.shared.db import connect, now_iso
 from app.shared.guardrails import BlockedActionsMiddleware, assert_safe_toolset
 from app.shared.hitl import HitlRunner, checkpointer
@@ -88,8 +90,14 @@ def _describe_assignment(tool_call: dict[str, Any], *_: Any) -> str:
 
 
 # ---------------------------------------------------------------- the agent
-def build_agent(mode: Mode = "workers", planner: BaseChatModel | None = None):
-    """planner: a scripted model for offline runs; None = the real planner from config.yaml."""
+def build_agent(mode: Mode | None = None, planner: BaseChatModel | None = None,
+                script: Sequence[AIMessage] | None = None):
+    """planner: a scripted model for offline runs; None = the real planner from config.yaml.
+    script: a list of AIMessages for a scripted planner (the shared HitlRunner and tests use
+    this form); scripted runs use the offline editor so they never need an API key."""
+    if script is not None and planner is None:
+        planner = get_model("materials", "planner", script=script)
+    mode = mode or ("offline" if planner is not None else "workers")
     editor = OfflineEditor() if mode == "offline" else (LLMEditor() if mode == "workers" else None)
     tools = make_tools(mode, editor)
     assert_safe_toolset(tools)
@@ -122,9 +130,11 @@ def build_agent(mode: Mode = "workers", planner: BaseChatModel | None = None):
 
 # ---------------------------------------------------------------- run bookkeeping
 def record_run(thread_id: str, class_id: int, instruction: str, mode: Mode) -> None:
+    """Idempotent: the router records a run before starting it (so the panel shows 'running'),
+    and MaterialsRunner.run records runs other agents start."""
     with connect() as conn:
-        conn.execute("INSERT INTO materials_runs (thread_id, class_id, instruction, mode, updated_at) VALUES (?, ?, ?, ?, ?)",
-                     (thread_id, class_id, instruction, mode, now_iso()))
+        conn.execute("INSERT OR IGNORE INTO materials_runs (thread_id, class_id, instruction, mode, updated_at) "
+                     "VALUES (?, ?, ?, ?, ?)", (thread_id, class_id, instruction, mode, now_iso()))
 
 
 def finish_run(thread_id: str, result: dict[str, Any] | None = None, error: str | None = None) -> None:
@@ -141,32 +151,66 @@ def run_mode(thread_id: str) -> Mode:
     return r["mode"] if r else "workers"
 
 
+def _instruction_of(graph_input: Any) -> str:
+    """The teacher's instruction from a run's first message (for the panel's run list)."""
+    msgs = graph_input.get("messages", []) if isinstance(graph_input, dict) else []
+    text = next((m[1] if isinstance(m, tuple) else getattr(m, "content", "") for m in msgs), "")
+    text = text if isinstance(text, str) else str(text)
+    return (text.split("Instruction:", 1)[1] if "Instruction:" in text else text).strip()[:4000] or "(no instruction)"
+
+
 class MaterialsRunner(HitlRunner):
-    """HitlRunner that (1) rebuilds a paused run in the SAME mode it started in, (2) marks
-    revisions the teacher rejected, and (3) keeps materials_runs.status current."""
+    """HitlRunner that (1) records every run in materials_runs, including ones other agents start
+    (the misconception finder hands approved recommendations to runner.run), so they show in the
+    panel; (2) rebuilds a paused run in the SAME mode it started in; (3) marks revisions the
+    teacher rejected once the decision stands."""
+
+    def run(self, graph_input: Any, *, class_id: int | None, thread_id: str | None = None,
+            graph: Any = None, **build_kwargs: Any) -> dict[str, Any]:
+        thread_id = thread_id or f"materials-{uuid.uuid4().hex[:12]}"
+        if class_id is not None:
+            record_run(thread_id, class_id, _instruction_of(graph_input),
+                       build_kwargs.get("mode") or ("offline" if graph is not None else "workers"))
+        try:
+            result = super().run(graph_input, class_id=class_id, thread_id=thread_id, graph=graph, **build_kwargs)
+        except Exception as e:
+            finish_run(thread_id, error=f"{type(e).__name__}: {e}")
+            raise
+        finish_run(thread_id, result)
+        return result
 
     def resume(self, group_id: str, decisions: list[dict[str, Any]]) -> dict[str, Any]:
         with connect() as conn:
             rows = conn.execute("SELECT thread_id, action_name, action_args, status FROM approvals "
                                 "WHERE group_id = ? ORDER BY position", (group_id,)).fetchall()
+        thread_id = rows[0]["thread_id"]
+        if thread_id not in self._live_graphs:  # e.g. the service restarted while waiting for the teacher
+            mode = run_mode(thread_id)
+            try:
+                self._live_graphs[thread_id] = (
+                    build_agent("offline", planner=DemoPlanner(steps=[_demo_summary])) if mode == "offline"
+                    else build_agent(mode))
+            except Exception as e:  # e.g. no API key: nothing ran, so the decision goes back to pending
+                raise approvals.ResumeFailed(str(e), still_waiting=True) from e
+        try:
+            result = super().resume(group_id, decisions)
+        except approvals.ResumeFailed as e:
+            if not e.still_waiting:  # the decided actions ran; only a later step failed
+                self._mark_rejected(rows)
+                finish_run(thread_id, error=str(e))
+            raise
+        self._mark_rejected(rows)
+        finish_run(thread_id, result)
+        return result
+
+    @staticmethod
+    def _mark_rejected(rows: list[Any]) -> None:
+        with connect() as conn:
             for r in rows:
                 if r["action_name"] == "apply_revision" and r["status"] == "rejected":
                     conn.execute("UPDATE material_revisions SET status = 'rejected', decided_at = ? "
                                  "WHERE draft_file_id = ? AND status = 'draft'",
                                  (now_iso(), json.loads(r["action_args"]).get("draft_file_id")))
-        thread_id = rows[0]["thread_id"]
-        if thread_id not in self._live_graphs:  # e.g. the service restarted while waiting for the teacher
-            mode = run_mode(thread_id)
-            self._live_graphs[thread_id] = (
-                build_agent("offline", planner=DemoPlanner(steps=[_demo_summary])) if mode == "offline"
-                else build_agent(mode))
-        try:
-            result = super().resume(group_id, decisions)
-        except Exception as e:
-            finish_run(thread_id, error=str(e))
-            raise
-        finish_run(thread_id, result)
-        return result
 
 
 runner = MaterialsRunner("materials", build_agent)

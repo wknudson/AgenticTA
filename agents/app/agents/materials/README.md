@@ -40,9 +40,10 @@ teacher instruction
 
 ## API
 - `POST /agents/materials/run` `{class_id, instruction, mode: "workers"|"solo"}` starts in the background and returns `thread_id`
-- `GET /agents/materials/runs/{thread_id}` returns the plan (todos), every step, revisions with side-by-side diffs, assignment changes, and token usage
+- `GET /agents/materials/runs/{thread_id}?class_id=` returns the plan (todos), every step, revisions with side-by-side diffs, assignment changes, and token usage
 - `POST /agents/materials/demo?class_id=` offline, no keys: moves the Unit 3 quiz a week in every document that mentions it (run the Library demo first)
-- `GET /agents/materials/revisions/{id}/docx`, `POST /agents/materials/revisions/{id}/revert`
+- `GET /agents/materials/revisions/{file_id}/docx`, `POST /agents/materials/revisions/{file_id}/revert` (`file_id` = the draft version)
+- Every route names its class (`class_id`, or a `file_id` the shared auth check resolves), so a teacher only sees and changes their own classes. Runs started by other agents (the misconception finder's approved recommendations) are recorded too and show up in the panel.
 
 ## Evaluation: workers vs solo
 ```bash

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { AlertTriangle, Calendar, Check, Download, FileText, Undo2, X } from 'lucide-react';
 import { decideApproval } from '../../../services/agentsApi';
 import DiffView from './DiffView';
-import { AssignmentChange, docxUrl, Revision, revertRevision } from './materialsApi';
+import { AssignmentChange, downloadRevisionDocx, Revision, revertRevision } from './materialsApi';
 
 /** Approve / reject buttons shared by both cards.  Decisions go through the shared Approvals API. */
 export type Decide = (approvalId: number, type: 'approve' | 'edit' | 'reject', extra?: { edited_args?: Record<string, unknown>; message?: string }) => Promise<void>;
@@ -75,15 +75,26 @@ export const RevisionCard: React.FC<{ rev: Revision; decide: Decide; busy: boole
       : rev.approval && rev.approval.status !== 'pending' ? 'queued' : 'draft';
   const s = rev.diff.stats;
 
+  const [cardError, setCardError] = useState<string | null>(null);
+
   const revert = async () => {
     if (!window.confirm(`Put version ${rev.base_version} of “${rev.title}” back? The revision stays archived, nothing is deleted.`)) return;
     setReverting(true);
+    setCardError(null);
     try {
       await revertRevision(rev.draft_file_id);
+    } catch (e) {
+      setCardError(e instanceof Error ? e.message : String(e));
     } finally {
       setReverting(false);
       onChanged();
     }
+  };
+
+  const download = () => {
+    setCardError(null);
+    downloadRevisionDocx(rev.draft_file_id, rev.file_name).catch((e) =>
+      setCardError(e instanceof Error ? e.message : String(e)));
   };
 
   return (
@@ -102,11 +113,11 @@ export const RevisionCard: React.FC<{ rev: Revision; decide: Decide; busy: boole
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a href={docxUrl(rev.draft_file_id)}
+          <button type="button" onClick={download}
             className="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg border border-gray-300 hover:bg-gray-50"
             title={rev.docx_layout === 'preserved' ? 'Your original .docx with only these edits applied' : 'Generated from the revised text'}>
             <Download className="w-4 h-4" /> .docx
-          </a>
+          </button>
           {rev.status === 'applied' && (
             <button type="button" onClick={revert} disabled={reverting}
               className="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg border border-gray-300 hover:bg-gray-50 disabled:opacity-50">
@@ -116,6 +127,7 @@ export const RevisionCard: React.FC<{ rev: Revision; decide: Decide; busy: boole
         </div>
       </div>
 
+      {cardError && <p className="text-sm text-red-700">{cardError}</p>}
       {rev.summary && <p className="text-sm text-gray-800">{rev.summary}</p>}
       {rev.warnings.length > 0 && (
         <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">

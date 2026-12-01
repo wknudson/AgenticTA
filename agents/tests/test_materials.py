@@ -171,7 +171,7 @@ def test_rejected_revision_never_applies(client):
             d = library.get_file(r["action_args"]["draft_file_id"])
             assert d.status == "filed" and library.get_file(d.version_of).status == "archived"
             assert NEW_DATE in full_text(d.file_id) and QUIZ_DATE not in full_text(d.file_id)
-    detail = client.get(f"/agents/materials/runs/{out['thread_id']}").json()
+    detail = client.get(f"/agents/materials/runs/{out['thread_id']}", params={"class_id": class_id}).json()
     assert detail["status"] == "done" and "1 change(s) rejected" in detail["output"]
 
 
@@ -188,7 +188,7 @@ def test_teacher_edit_of_assignment_is_what_gets_applied(client):
         due = conn.execute("SELECT due_date FROM assignments WHERE class_id = ? AND assignment_name = 'Unit 3 Quiz'",
                            (class_id,)).fetchone()[0]
     assert due == "2026-11-20T23:59:00.000Z", "time of day kept, teacher's date used"
-    detail = client.get(f"/agents/materials/runs/{out['thread_id']}").json()
+    detail = client.get(f"/agents/materials/runs/{out['thread_id']}", params={"class_id": class_id}).json()
     change = detail["assignment_changes"][0]
     assert change["status"] == "edited" and change["before"]["due_date"].startswith(QUIZ_DATE)
     # The edited call's result has LangChain's "a human reviewer replaced this call" note in front of the JSON.
@@ -201,7 +201,7 @@ def test_teacher_edit_of_assignment_is_what_gets_applied(client):
 def test_run_detail_shows_plan_steps_and_diffs(client):
     class_id = new_class(client)
     out = client.post("/agents/materials/demo", params={"class_id": class_id}).json()
-    detail = client.get(f"/agents/materials/runs/{out['thread_id']}").json()
+    detail = client.get(f"/agents/materials/runs/{out['thread_id']}", params={"class_id": class_id}).json()
     assert detail["status"] == "waiting_for_approval" and detail["pending_approvals"] == 4
     assert detail["todos"] and detail["todos"][0]["content"].startswith("Find every document")
     tools = [s["tool"] for s in detail["steps"] if s["kind"] == "tool"]
@@ -220,7 +220,7 @@ def test_docx_download_keeps_the_teachers_formatting_and_revert_restores(client)
     out = client.post("/agents/materials/demo", params={"class_id": class_id}).json()
     for r in group_rows(client, class_id, out):
         decide(client, r, "approve")
-    detail = client.get(f"/agents/materials/runs/{out['thread_id']}").json()
+    detail = client.get(f"/agents/materials/runs/{out['thread_id']}", params={"class_id": class_id}).json()
     syllabus = next(r for r in detail["revisions"] if r["base_file_name"].startswith("Bio10_Syllabus"))
     assert syllabus["status"] == "applied" and syllabus["docx_layout"] == "preserved"
 
@@ -245,7 +245,7 @@ def test_stale_draft_is_refused(client):
         decide(client, r, "approve")
     for r in group_rows(client, class_id, second):
         decide(client, r, "approve")
-    detail = client.get(f"/agents/materials/runs/{second['thread_id']}").json()
+    detail = client.get(f"/agents/materials/runs/{second['thread_id']}", params={"class_id": class_id}).json()
     assert all(r["status"] == "draft" for r in detail["revisions"]), "drafts of replaced versions never apply"
     applies = [s for s in detail["steps"] if s.get("tool") == "apply_revision"]
     assert applies and all("stale draft" in s["result"] for s in applies)
@@ -293,3 +293,50 @@ def test_both_modes_have_the_same_guarded_tools(mode, monkeypatch):
         assert not {"runtime", "class_id"} & set(tool.tool_call_schema.model_json_schema().get("properties", {}))
     props = next(x for x in tools if x.name == "draft_revision").tool_call_schema.model_json_schema()["properties"]
     assert ("edits" in props) == (mode == "solo") and ("instructions" in props) == (mode == "workers")
+
+
+# ---------------------------------------------------------------- access (app/shared/auth.py)
+@pytest.fixture
+def as_user(client):
+    from app.main import app
+    from app.shared.auth import Actor, authenticate
+
+    previous = app.dependency_overrides[authenticate]
+
+    def use(role: str, user_id: int) -> None:
+        app.dependency_overrides[authenticate] = lambda: Actor(role, user_id)
+
+    yield use
+    app.dependency_overrides[authenticate] = previous
+
+
+def test_only_the_classs_teacher_can_see_or_change_its_materials(client, as_user):
+    class_id = new_class(client, with_assignment=False)  # owned by teacher 3
+    out = client.post("/agents/materials/demo", params={"class_id": class_id}).json()
+    draft = group_rows(client, class_id, out)[0]["action_args"]["draft_file_id"]
+
+    as_user("teacher", 3)
+    assert client.get(f"/agents/materials/runs/{out['thread_id']}", params={"class_id": class_id}).status_code == 200
+    assert client.get(f"/agents/materials/revisions/{draft}/docx").status_code == 200
+    # The owner asking under one of their other classes doesn't get this run either.
+    assert client.get(f"/agents/materials/runs/{out['thread_id']}", params={"class_id": 3}).status_code == 404
+
+    as_user("teacher", 1)
+    assert client.get(f"/agents/materials/runs/{out['thread_id']}", params={"class_id": class_id}).status_code == 403
+    assert client.get(f"/agents/materials/runs/{out['thread_id']}").status_code in (403, 422)
+    assert client.get("/agents/materials/runs", params={"class_id": class_id}).status_code == 403
+    assert client.get(f"/agents/materials/revisions/{draft}/docx").status_code == 403
+    assert client.post(f"/agents/materials/revisions/{draft}/revert").status_code == 403
+    assert client.post("/agents/materials/demo", params={"class_id": class_id}).status_code == 403
+
+
+def test_runs_other_agents_start_show_up_in_the_panel(client):
+    """The misconception finder calls runner.run directly; the teacher reviews it here."""
+    class_id = new_class(client, with_assignment=False)
+    out = runner.run({"messages": [("user", f"Class id: {class_id}. Instruction: Reteach light reactions")]},
+                     class_id=class_id, graph=build_agent(script=[AIMessage("Nothing to change.")]))
+    assert out["status"] == "done"
+    runs = client.get("/agents/materials/runs", params={"class_id": class_id}).json()["runs"]
+    mine = next(r for r in runs if r["thread_id"] == out["thread_id"])
+    assert mine["instruction"] == "Reteach light reactions" and mine["status"] == "done"
+    assert mine["output"] == "Nothing to change."
