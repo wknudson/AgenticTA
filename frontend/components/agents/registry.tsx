@@ -5,13 +5,15 @@
  * ClassTabs.tsx places them around these.
  */
 import React from 'react';
-import { CalendarDays, FolderOpen, Gamepad2, Inbox, Lightbulb, RefreshCw, type LucideIcon } from 'lucide-react';
+import { CalendarDays, ClipboardList, FolderOpen, Gamepad2, Inbox, Lightbulb, RefreshCw, type LucideIcon } from 'lucide-react';
+import type { ViewState } from '../../types';
 import ApprovalsInbox from './ApprovalsInbox';
 import GamesPanel from './GamesPanel';
 import InsightsPanel from './InsightsPanel';
 import LibraryPanel from './LibraryPanel';
 import MaterialsPanel from './MaterialsPanel';
 import SchedulerPanel from './SchedulerPanel';
+import ImprovementsWorkspace from '../improvements/ImprovementsWorkspace';
 
 export interface AgentPanelProps {
   classId: number;
@@ -27,6 +29,9 @@ export interface AgentPanelProps {
   /** Open the before-class briefing on this check-in. */
   onOpenBriefing?: (assignmentId: number) => void;
   onOpenApprovals?: () => void;
+  /** Jump to any other tab (any ViewState), e.g. the Teaching Improvements review queue
+   *  linking out to Calendar or Games for a publication that's decided in that workspace. */
+  onNavigateView?: (view: ViewState) => void;
 }
 
 export interface AgentTab {
@@ -59,6 +64,10 @@ export const AGENT_TABS: AgentTab[] = [
   {
     view: 'AGENT_MATERIALS', label: 'Materials', icon: RefreshCw, component: MaterialsPanel,
     blurb: 'Suggests updates to your materials based on how students did.',
+  },
+  {
+    view: 'AGENT_TEACHING_IMPROVEMENTS', label: 'Teaching Improvements', icon: ClipboardList, component: ImprovementsWorkspace,
+    blurb: 'One place to go from a recurring misconception to a reviewed, published update — plus every pending approval across the class.',
   },
   {
     view: 'AGENT_APPROVALS', label: 'Approvals', icon: Inbox,
