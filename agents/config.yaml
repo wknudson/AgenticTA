@@ -2,12 +2,72 @@
 #
 # provider: openai | anthropic | google_genai | ollama
 # Keys come from the repo-root .env: OPENAI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY.
-# Ollama needs no key, just `ollama serve` running and the model pulled.
+# Ollama needs no key, just a reachable server with the model pulled (OLLAMA_BASE_URL
+# per agent .env; see each agent's .env.example).
 #
 # Model choices follow the plan: the cheapest model that does each job well,
 # a stronger model only where planning or reviewing needs it, and a local model
 # where student data is involved.  Verify IDs against each provider's model list
 # if a call fails with "model not found".
+#
+# -------------------------------------------------------------------------------
+# Local (Ollama) vs. API review, done when 10.20.0.3:11434 (WireGuard mesh; a modest
+# 20 vCPU / 10GB / 115GB VM, no GPU -- 7B-and-under quantized models only) came online:
+#
+#   scheduler/main        stays API (claude-haiku-5-5).  This is a real multi-step
+#                          ReAct loop: 5 tools (get_assignments, get_library_dates,
+#                          check_conflicts, propose_events, publish_calendar) called in a
+#                          dependent sequence, where the model must read a conflict-check
+#                          result and decide whether to stop and explain or proceed, then
+#                          publish the right ids to the student calendar.  That's exactly
+#                          the "harder for a small local model" case the plan calls out,
+#                          and it's already cheap, so there's little to gain by moving it.
+#
+#   materials/planner      stays API (claude-sonnet-5-5).  Real reasoning: finds every
+#                          affected document and assignment, decomposes the work with
+#                          write_todos, and drives 8 tools across a multi-step plan.
+#
+#   materials/editor       -> LOCAL (ollama qwen2.5:7b).  Confirmed this is a single
+#                          structured-output call per document (LLMEditor.edit ->
+#                          with_structured_output), not a tool-calling loop -- it never
+#                          chooses what to call next, it just turns one planner
+#                          instruction + one document into find/replace edits, with one
+#                          scripted self-correction retry already built in (tools.py).
+#                          Mechanical per-file generation is the easy case; moving it
+#                          local also cuts the per-run cost (up to 15 editor jobs/run).
+#
+#   games/generator        -> LOCAL (ollama qwen2.5:7b).  Also a single structured-output
+#                          call (generate() in agent.py), not an agentic tool loop --
+#                          the StateGraph (not create_agent) owns all control flow and
+#                          retries (MAX_ATTEMPTS=3), so the model only has to produce one
+#                          JSON object grounded in the supplied source excerpts each turn.
+#
+#   games/reviewer         stays API (claude-sonnet-5-5).  Its whole job is catching the
+#                          generator's mistakes (ungrounded citations, unclear prompts) on
+#                          a DIFFERENT provider so it isn't grading its own homework; that
+#                          needs a model that reliably out-judges whatever generated the
+#                          draft, which argues for keeping it stronger than the generator.
+#
+#   misconceptions         unchanged -- already local (qwen2.5:7b) for privacy (raw student
+#                          chat text never leaves the building), not for raw capability;
+#                          claude-haiku-5-5 stays as the baseline comparison only.  Verified
+#                          the pipeline itself (redact -> cluster -> summarize -> suggest)
+#                          is plain structured-output calls with a bounded retry, no
+#                          create_agent/middleware stack to simplify.
+#
+#   tutor/main             stays API (gpt-6.2-sol).  This talks to students in real time
+#                          (latency-sensitive) and enforces nuanced, consequential rules
+#                          (hints-only vs. reveal-after-tries, judging whether an
+#                          explain-back shows the key idea) where a wrong call directly
+#                          affects a student.  The deterministic AnswerGuardMiddleware +
+#                          belt-and-braces guard_reply() check stop an answer leak either
+#                          way, but they don't guarantee a good *hint*, which still needs
+#                          reliable instruction-following a quantized 7B model is more
+#                          likely to get subtly wrong.  Also: the new Ollama host sits
+#                          behind WireGuard like our remote (Utah) node, not confirmed
+#                          low-latency like a local box -- another reason to keep a
+#                          real-time, graded path on the API for now.
+# -------------------------------------------------------------------------------
 
 langsmith_project_prefix: agentic-ta
 
@@ -48,7 +108,7 @@ agents:
     pattern: Hierarchical task decomposition
     models:
       planner: {provider: anthropic, model: claude-sonnet-5-5}       # strong model plans
-      editor:  {provider: openai,    model: gpt-6-luna}              # cheap model edits each file
+      editor:  {provider: ollama,    model: 'qwen2.5:7b'}            # local: single structured-output call per file, not a tool loop
 
   games:                        # owner: Teammate D
     title: Study games
@@ -56,8 +116,8 @@ agents:
     kind: Generator + independent reviewer
     pattern: Collaborative (generate -> review)
     models:
-      generator: {provider: openai,    model: gpt-6-luna}            # cheap generator
-      reviewer:  {provider: anthropic, model: claude-sonnet-5-5}     # different provider reviews
+      generator: {provider: ollama,    model: 'qwen2.5:7b'}          # local: one structured JSON call; the graph (not the model) owns retries
+      reviewer:  {provider: anthropic, model: claude-sonnet-5-5}     # different, stronger provider reviews so it isn't grading its own homework
 
   misconceptions:               # owner: Teammate B
     title: Misconception finder
