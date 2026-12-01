@@ -1,7 +1,7 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Check, Loader2, Pencil } from 'lucide-react';
 import { getUnitPackage, type GameItem, type PackageActivity } from '../../services/agentsApi';
-import type { EditedPackage } from '../../services/packageApi';
+import type { EditedPackage, PackageEdit, PackageEditResult, RegenerateResult, RegenerateTarget } from '../../services/packageApi';
 import { GAME_LABEL, formatDay, formatDue, tutorModeLabel } from './format';
 import PackageEditor, { type PackageEditorHandle } from './PackageEditor';
 
@@ -46,6 +46,13 @@ interface Props {
   onDirtyChange?: (dirty: boolean) => void;
   /** After every save / regenerate, with the stored package. */
   onPackageChange?: (pkg: EditedPackage) => void;
+  /** Override how the package is fetched (default: GET /games/unit-package/{id}). The Modules
+   * workspace passes its own client so this preview/editor can be reused against a different
+   * (module) id-space and endpoint without duplicating its UI. */
+  loadPackage?: (packageId: number, signal: AbortSignal) => Promise<EditedPackage>;
+  save?: (packageId: number, edit: PackageEdit) => Promise<PackageEditResult>;
+  regenerate?: (packageId: number, target: RegenerateTarget) => Promise<RegenerateResult>;
+  hideTutorAndThreshold?: boolean;
 }
 
 /**
@@ -55,26 +62,28 @@ interface Props {
  */
 const PackagePreview = forwardRef<PackagePreviewHandle, Props>(({
   packageId, editable = false, startEditing = false, onDirtyChange, onPackageChange,
+  loadPackage, save, regenerate, hideTutorAndThreshold,
 }, ref) => {
   const [pkg, setPkg] = useState<EditedPackage | null>(null);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
   const editor = useRef<PackageEditorHandle | null>(null);
+  const doLoad = loadPackage ?? ((id: number, signal: AbortSignal) => getUnitPackage(id, signal) as Promise<EditedPackage>);
 
   useEffect(() => {
     const controller = new AbortController();
     setPkg(null);
     setError('');
     setEditing(false);
-    getUnitPackage(packageId, controller.signal)
+    doLoad(packageId, controller.signal)
       .then((p) => {
         if (controller.signal.aborted) return;
-        setPkg(p as EditedPackage);
+        setPkg(p);
         setEditing(editable && startEditing && p.status === 'draft');
       })
       .catch((e) => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e)); });
     return () => controller.abort();
-    // Reload only when the package changes; editable/startEditing only matter on load.
+    // Reload only when the package changes; editable/startEditing/loader only matter on load.
   }, [packageId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useImperativeHandle(ref, () => ({
@@ -100,6 +109,9 @@ const PackagePreview = forwardRef<PackagePreviewHandle, Props>(({
         onSaved={(p) => { setPkg(p); onPackageChange?.(p); }}
         onClose={() => setEditing(false)}
         onDirtyChange={onDirtyChange}
+        save={save}
+        regenerate={regenerate}
+        hideTutorAndThreshold={hideTutorAndThreshold}
       />
     );
   }

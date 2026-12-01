@@ -1,11 +1,14 @@
 /**
- * The agent tabs in the teacher dashboard, one tab per agent.  ClassTabs.tsx, the class Home page
- * (components/home/ClassHome.tsx) and App.tsx read this list, so adding or renaming a panel only
- * touches this file and your own panel file. Home, Check-ins and Class are not agent panels;
- * ClassTabs.tsx places them around these.
+ * The agent tabs in the teacher dashboard, one tab per agent. components/nav/TeacherNav.tsx (the
+ * 6-item Home | Class | Modules | Teaching Improvements | Library | Calendar nav), the Home page
+ * (components/home/TeacherHome.tsx) and App.tsx read this list, so adding or renaming a panel
+ * only touches this file and your own panel file.
  */
 import React from 'react';
-import { CalendarDays, ClipboardList, FolderOpen, Gamepad2, Inbox, Lightbulb, RefreshCw, type LucideIcon } from 'lucide-react';
+import {
+  CalendarDays, ClipboardList, FolderOpen, Gamepad2, Inbox, Layers, Lightbulb, RefreshCw, Users,
+  type LucideIcon,
+} from 'lucide-react';
 import type { ViewState } from '../../types';
 import ApprovalsInbox from './ApprovalsInbox';
 import GamesPanel from './GamesPanel';
@@ -13,6 +16,8 @@ import InsightsPanel from './InsightsPanel';
 import LibraryPanel from './LibraryPanel';
 import MaterialsPanel from './MaterialsPanel';
 import SchedulerPanel from './SchedulerPanel';
+import ClassWorkspace from '../class/ClassWorkspace';
+import ModulesWorkspace from '../modules/ModulesWorkspace';
 import ImprovementsWorkspace from '../improvements/ImprovementsWorkspace';
 
 export interface AgentPanelProps {
@@ -43,7 +48,16 @@ export interface AgentTab {
   component: React.FC<AgentPanelProps>;
 }
 
-/** In tab order; Check-ins (CHECKINS) sits between Calendar and Games. */
+/**
+ * Every agent panel, keyed by its `AGENT_${string}` view. `AGENT_CLASS`, `AGENT_MODULES` and
+ * `AGENT_TEACHING_IMPROVEMENTS` are the three new consolidated workspaces reachable from
+ * TeacherNav's 6-item row; `AGENT_GAMES`/`AGENT_INSIGHTS`/`AGENT_MATERIALS` stay registered
+ * (and therefore still reachable via `findAgentTab`/direct `setView`, e.g. the briefing deep
+ * link) even though TeacherNav no longer surfaces them as their own top-level tabs. Same for
+ * `AGENT_APPROVALS`: no nav item links to it any more (its badge moved to Teaching
+ * Improvements), but several flows still `setView('AGENT_APPROVALS')` directly after
+ * publishing, so it stays registered/reachable.
+ */
 export const AGENT_TABS: AgentTab[] = [
   {
     view: 'AGENT_LIBRARY', label: 'Library', icon: FolderOpen, component: LibraryPanel,
@@ -52,6 +66,18 @@ export const AGENT_TABS: AgentTab[] = [
   {
     view: 'AGENT_SCHEDULER', label: 'Calendar', icon: CalendarDays, component: SchedulerPanel,
     blurb: 'Builds the class calendar from your files and suggests a lesson day for each check-in.',
+  },
+  {
+    view: 'AGENT_CLASS', label: 'Class', icon: Users, component: ClassWorkspace,
+    blurb: 'Manage the roster and see completion, practice, and check-in results per student.',
+  },
+  {
+    view: 'AGENT_MODULES', label: 'Modules', icon: Layers, component: ModulesWorkspace,
+    blurb: 'Prepare one lesson in one place: source materials, practice games, check-in questions and the tutor, reviewed and published together.',
+  },
+  {
+    view: 'AGENT_TEACHING_IMPROVEMENTS', label: 'Teaching Improvements', icon: ClipboardList, component: ImprovementsWorkspace,
+    blurb: 'One place to go from a recurring misconception to a reviewed, published update — plus every pending approval across the class.',
   },
   {
     view: 'AGENT_GAMES', label: 'Games', icon: Gamepad2, component: GamesPanel,
@@ -64,10 +90,6 @@ export const AGENT_TABS: AgentTab[] = [
   {
     view: 'AGENT_MATERIALS', label: 'Materials', icon: RefreshCw, component: MaterialsPanel,
     blurb: 'Suggests updates to your materials based on how students did.',
-  },
-  {
-    view: 'AGENT_TEACHING_IMPROVEMENTS', label: 'Teaching Improvements', icon: ClipboardList, component: ImprovementsWorkspace,
-    blurb: 'One place to go from a recurring misconception to a reviewed, published update — plus every pending approval across the class.',
   },
   {
     view: 'AGENT_APPROVALS', label: 'Approvals', icon: Inbox,
