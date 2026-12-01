@@ -267,3 +267,31 @@ def test_approved_insight_handoff_sends_only_recommendations_and_waits_for_secon
             marks = ",".join("?" for _ in created_ids)
             with connect() as conn:
                 conn.execute(f"DELETE FROM misconception_insights WHERE insight_id IN ({marks})", sorted(created_ids))
+
+
+def test_dismiss_is_the_teachers_own_call_no_model_no_approval(client):
+    class_id = 2
+    with connect() as conn:
+        insight_id = conn.execute(
+            """INSERT INTO misconception_insights (class_id, topic, evidence_count, examples_json, suggestion, model_used)
+               VALUES (?, 'Confuses mitosis with meiosis', 3, '[]', '{}', 'offline:keyword-demo')""",
+            (class_id,),
+        ).lastrowid
+    try:
+        res = client.patch(f"/agents/misconceptions/insights/{insight_id}/dismiss", params={"class_id": class_id})
+        assert res.status_code == 200
+        assert res.json() == {"insight_id": insight_id, "status": "dismissed"}
+        with connect() as conn:
+            assert conn.execute("SELECT status FROM misconception_insights WHERE insight_id = ?",
+                                (insight_id,)).fetchone()["status"] == "dismissed"
+        # Already decided: dismissing again, or drafting it, is refused -- same rule as /draft.
+        again = client.patch(f"/agents/misconceptions/insights/{insight_id}/dismiss", params={"class_id": class_id})
+        assert again.status_code == 409
+        drafted = client.post(f"/agents/misconceptions/insights/{insight_id}/draft", params={"class_id": class_id})
+        assert drafted.status_code == 409
+        # Wrong class: the shared auth check rejects the mismatch before the route ever runs.
+        assert client.patch(f"/agents/misconceptions/insights/{insight_id}/dismiss",
+                            params={"class_id": class_id + 1}).status_code == 403
+    finally:
+        with connect() as conn:
+            conn.execute("DELETE FROM misconception_insights WHERE insight_id = ?", (insight_id,))
