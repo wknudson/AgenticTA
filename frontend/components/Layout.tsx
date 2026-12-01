@@ -44,13 +44,13 @@ const Layout: React.FC<LayoutProps> = ({ children, currentView, onViewChange, on
               type="button"
               onClick={() => {
                 if (selectedClass) {
-                  onViewChange('ASSIGNMENT_LIST');
+                  onViewChange('HOME');
                 } else {
                   onBackToClasses();
                 }
               }}
               className="flex-shrink-0"
-              aria-label="Go to assignments"
+              aria-label="Go to the class home page"
             >
               <Logo size="sm" />
             </button>
@@ -106,14 +106,14 @@ const Layout: React.FC<LayoutProps> = ({ children, currentView, onViewChange, on
           </div>
         </header>
 
-        {/* Class-level tabs (grouped) — only shown when a class is selected */}
+        {/* Class-level tabs — only shown when a class is selected */}
         {!isClassSelect && selectedClass && (
           <ClassTabs classId={selectedClass.class_id} currentView={currentView} onViewChange={onViewChange} />
         )}
       </div>
 
       {/* Main Content */}
-      <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full">
+      <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full">
         {children}
       </main>
     </div>

@@ -4,10 +4,8 @@ import Login from './components/Login';
 import ClassSelect from './components/ClassSelect';
 import ClassInfo from './components/ClassInfo';
 import AssignmentView from './components/AssignmentView';
-import AssignmentEditor from './components/AssignmentEditor';
 import StudentLogin from './components/StudentLogin';
 import StudentAssignmentPage from './components/StudentAssignmentPage';
-import TeacherStudentPreview from './components/TeacherStudentPreview';
 import TeacherGrades from './components/TeacherGrades';
 import TeacherMetrics from './components/TeacherMetrics';
 import AdminLogin from './components/AdminLogin';
@@ -21,10 +19,12 @@ import Contact from './components/Contact';
 import { findAgentTab } from './components/agents/registry';
 import UnitCheckinEditor from './components/checkin/UnitCheckinEditor';
 import CheckinRowList from './components/CheckinRowList';
+import ClassHome from './components/home/ClassHome';
 import { rememberBriefingCheckin } from './components/checkin/format';
 import { ViewState, UserSession, Assignment, ClassSummary, UserRole } from './types';
-import { BookOpen, Trash2 } from './components/Icons';
-import { fetchClassAssignments, fetchAssignmentQuestions, deleteAssignment, updateAssignment, type AssignmentQuestionPreview } from './services/api';
+import { Trash2 } from './components/Icons';
+import { Plus } from 'lucide-react';
+import { fetchClassAssignments, deleteAssignment } from './services/api';
 
 const SESSION_STORAGE_KEY = 'lyrning_session';
 
@@ -57,13 +57,8 @@ function getInitialView(): ViewState {
   return 'LOGIN';
 }
 
-const ASSIGNMENT_CATEGORIES: { label: string; types: string[]; createTypeDb: string }[] = [
-  // Note: "Exams" shows both Exam + Quiz. We default new items to `quiz`.
-  { label: 'Exams', types: ['Exam', 'Quiz'], createTypeDb: 'quiz' },
-  { label: 'Assignments', types: ['Homework'], createTypeDb: 'homework' },
-  { label: 'Labs', types: ['Lab'], createTypeDb: 'lab' },
-  { label: 'Projects', types: ['Project'], createTypeDb: 'project' },
-];
+/** Views removed with the old graded assignments and the Study games tab. */
+const LEGACY_VIEWS = new Set<string>(['ASSIGNMENT_LIST', 'ASSIGNMENT_EDIT', 'ASSIGNMENT_CREATE_SUCCESS', 'VIEW_AS_STUDENT', 'AGENT_GAMES']);
 
 function mapApiAssignmentToAssignment(row: {
   assignment_id: number;
@@ -169,16 +164,12 @@ const App: React.FC = () => {
   const [selectedClass, setSelectedClass] = useState<ClassSummary | null>(null);
   const [classAssignments, setClassAssignments] = useState<Assignment[]>([]);
   const [selectedAssignment, setSelectedAssignment] = useState<Assignment | null>(null);
-  const [assignmentQuestions, setAssignmentQuestions] = useState<AssignmentQuestionPreview[]>([]);
   const [assignmentToDelete, setAssignmentToDelete] = useState<Assignment | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteAssignmentError, setDeleteAssignmentError] = useState('');
-  const [createdClassId, setCreatedClassId] = useState<number | null>(null);
-  const [createdAssignmentId, setCreatedAssignmentId] = useState<number | null>(null);
-  const [newAssignmentTypeDb, setNewAssignmentTypeDb] = useState<string>('homework');
-  /** Library unit to preselect in "New unit check-in" (set by the Library's "Make a check-in" button). */
+  /** Library unit to preselect in "New check-in" (set by the Library's "Make a check-in" button). */
   const [checkinUnit, setCheckinUnit] = useState<string | null>(null);
-  /** Lesson day (YYYY-MM-DD) to start "New unit check-in" on (set from a day on the Scheduler calendar). */
+  /** Lesson day (YYYY-MM-DD) to start "New check-in" on (set from a day on the Calendar). */
   const [checkinLessonDate, setCheckinLessonDate] = useState<string | null>(null);
   const isRestoringFromHistory = useRef(false);
 
@@ -205,10 +196,10 @@ const App: React.FC = () => {
     return () => { cancelled = true; };
   }, [selectedClass?.class_id]);
 
-  // Coming back to the Assignments list (e.g. after approving a check-in in Approvals): reload it,
+  // Coming back to the Check-ins list (e.g. after approving a check-in in Approvals): reload it,
   // so newly published check-ins show up. Errors keep the list as it was.
   useEffect(() => {
-    if (view !== 'ASSIGNMENT_LIST' || !selectedClass) return;
+    if (view !== 'CHECKINS' || !selectedClass) return;
     let cancelled = false;
     fetchClassAssignments(selectedClass.class_id)
       .then((rows) => { if (!cancelled) setClassAssignments(rows.map(mapApiAssignmentToAssignment)); })
@@ -221,7 +212,7 @@ const App: React.FC = () => {
     setView('AGENT_INSIGHTS');
   };
 
-  /** Open a check-in's (or any assignment's) page: reload the class's assignments, then select it. */
+  /** Open a check-in's page: reload the class's check-ins, then select it. */
   const openAssignmentPage = (classId: number, assignmentId: number) => {
     fetchClassAssignments(classId)
       .then((rows) => {
@@ -232,10 +223,17 @@ const App: React.FC = () => {
           setSelectedAssignment(found);
           setView('ASSIGNMENT_VIEW');
         } else {
-          setView('ASSIGNMENT_LIST');
+          setView('CHECKINS');
         }
       })
-      .catch(() => { refetchClassAssignments(); setView('ASSIGNMENT_LIST'); });
+      .catch(() => { refetchClassAssignments(); setView('CHECKINS'); });
+  };
+
+  /** "New check-in", optionally with a unit and/or lesson day already picked. */
+  const startCheckin = (unit: string | null = null, lessonDate: string | null = null) => {
+    setCheckinUnit(unit);
+    setCheckinLessonDate(lessonDate);
+    setView('CHECKIN_NEW');
   };
 
   // Sync app state with browser history so back/forward work in-app
@@ -274,6 +272,8 @@ const App: React.FC = () => {
         | null;
       if (!s?.view) return;
       if (session?.role && s.role && session.role !== s.role) return;
+      // History entries from before the tab redesign point at pages that are gone.
+      if (LEGACY_VIEWS.has(s.view)) s.view = 'CHECKINS';
       isRestoringFromHistory.current = true;
       setView(s.view);
       if (s.role === UserRole.ADMIN) {
@@ -299,25 +299,13 @@ const App: React.FC = () => {
       } else {
         setSelectedAssignment(null);
       }
-      if (s.view === 'ASSIGNMENT_LIST' && selectedClass) {
+      if (s.view === 'CHECKINS' && selectedClass) {
         refetchClassAssignments();
       }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, [classAssignments, selectedClass, refetchClassAssignments, session?.role]);
-
-  useEffect(() => {
-    if ((view !== 'ASSIGNMENT_VIEW' && view !== 'VIEW_AS_STUDENT') || !selectedAssignment || !selectedClass) {
-      setAssignmentQuestions([]);
-      return;
-    }
-    let cancelled = false;
-    fetchAssignmentQuestions(selectedClass.class_id, Number(selectedAssignment.id))
-      .then((q) => { if (!cancelled) setAssignmentQuestions(q); })
-      .catch(() => { if (!cancelled) setAssignmentQuestions([]); });
-    return () => { cancelled = true; };
-  }, [view, selectedAssignment?.id, selectedClass?.class_id]);
 
   const handleTeacherLogin = (newSession: UserSession) => {
     setSession(newSession);
@@ -358,7 +346,8 @@ const App: React.FC = () => {
 
   const handleSelectClass = (cls: ClassSummary) => {
     setSelectedClass(cls);
-    setView('ASSIGNMENT_LIST');
+    setSelectedAssignment(null);
+    setView('HOME');
   };
 
   const handleBackToClasses = () => {
@@ -383,52 +372,12 @@ const App: React.FC = () => {
         setAssignmentToDelete(null);
         if (selectedAssignment?.id === assignmentToDelete.id) setSelectedAssignment(null);
       } else {
-        setDeleteAssignmentError(res.error || 'Failed to delete assignment.');
+        setDeleteAssignmentError(res.error || 'Failed to delete the check-in.');
       }
     } finally {
       setIsDeleting(false);
     }
   };
-
-  /** A graded assignment's row (check-ins use CheckinRowList). */
-  const renderAssignmentRow = (a: Assignment) => (
-    <div
-      key={a.id}
-      className="flex items-center justify-between bg-white border border-gray-100 rounded-2xl px-5 py-4 shadow-sm hover:shadow-md transition-all group"
-    >
-      <button
-        type="button"
-        onClick={() => {
-          setSelectedAssignment(a);
-          setView('ASSIGNMENT_VIEW');
-        }}
-        className="flex items-center gap-3 flex-1 min-w-0 text-left"
-      >
-        <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-all bg-[#ba3638]/10 text-[#ba3638] group-hover:bg-[#ba3638] group-hover:text-white">
-          <BookOpen className="w-4 h-4" />
-        </div>
-        <div className="min-w-0">
-          <p className="font-semibold text-black transition-colors truncate group-hover:text-[#ba3638]">
-            {a.title}
-          </p>
-          {a.dueDate && (
-            <p className="text-xs text-gray-500 mt-0.5">Due: {a.dueDate}</p>
-          )}
-        </div>
-      </button>
-      {selectedClass && (
-        <CopyStudentLinkButton classId={selectedClass.class_id} assignmentId={a.id} />
-      )}
-      <button
-        type="button"
-        onClick={() => handleDeleteAssignmentClick(a)}
-        className="ml-2 p-2 text-gray-300 hover:text-red-500 transition-colors shrink-0"
-        title="Delete assignment"
-      >
-        <Trash2 className="w-4 h-4" />
-      </button>
-    </div>
-  );
 
   /** Buttons on a check-in row (CheckinRowList stacks them under the title on phones). */
   const renderCheckinActions = (a: Assignment) =>
@@ -447,7 +396,7 @@ const App: React.FC = () => {
           type="button"
           onClick={() => handleDeleteAssignmentClick(a)}
           className="p-2 text-gray-300 hover:text-red-500 transition-colors shrink-0"
-          title="Delete assignment"
+          title="Delete check-in"
           aria-label={`Delete ${a.title}`}
         >
           <Trash2 className="w-4 h-4" />
@@ -455,25 +404,24 @@ const App: React.FC = () => {
       </>
     ) : null;
 
-  const renderAssignmentList = () => {
+  /** The Check-ins tab: "New check-in", then every check-in (and drafts waiting for approval). */
+  const renderCheckinsList = () => {
     const checkins = classAssignments.filter((a) => a.mode === 'checkin');
     return (
-    <div className="space-y-10 animate-fadeIn">
-      <h2 className="text-4xl font-bold text-black">Assignments</h2>
-
-      {/* Unit check-ins: games + check-in built from a Library unit (docs/flipped-classroom-plan.md) */}
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-2">
+      <div className="space-y-6 animate-fadeIn">
+        <div className="space-y-4">
           <div>
-            <h3 className="text-lg font-semibold text-gray-700">Unit check-ins</h3>
-            <p className="text-xs text-gray-500">Practice games, then a check-in with the tutor. Built from a Library unit.</p>
+            <h2 className="text-3xl sm:text-4xl font-bold text-black">Check-ins</h2>
+            <p className="text-sm text-gray-600 mt-1">
+              Practice games at home, then a short check-in with the tutor before class. Each one is built from a Library unit.
+            </p>
           </div>
           <button
             type="button"
-            onClick={() => { setCheckinUnit(null); setCheckinLessonDate(null); setView('CHECKIN_NEW'); }}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg bg-gray-900 text-white hover:bg-gray-800 transition-colors"
+            onClick={() => startCheckin()}
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-[#ba3638] text-white text-base font-semibold shadow-sm hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#ba3638]"
           >
-            <span className="text-base leading-none">+</span> New unit check-in
+            <Plus className="w-5 h-5" aria-hidden="true" /> New check-in
           </button>
         </div>
         {selectedClass && (
@@ -489,38 +437,6 @@ const App: React.FC = () => {
           />
         )}
       </div>
-
-      {ASSIGNMENT_CATEGORIES.map(({ label, types, createTypeDb }) => {
-        const items = classAssignments.filter((a) => a.mode !== 'checkin' && types.includes(a.type));
-        return (
-          <div key={label} className="space-y-3">
-            {/* Category header */}
-            <div className="flex items-center justify-between border-b border-gray-200 pb-2">
-              <h3 className="text-lg font-semibold text-gray-700">{label}</h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setNewAssignmentTypeDb(createTypeDb);
-                  setView('ASSIGNMENT_EDIT');
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50 hover:border-gray-400 transition-colors"
-              >
-                <span className="text-base leading-none">+</span> Add
-              </button>
-            </div>
-
-            {/* Assignment rows */}
-            {items.length === 0 ? (
-              <p className="text-gray-400 text-sm italic px-1">No {label.toLowerCase()} yet.</p>
-            ) : (
-              <div className="space-y-2">
-                {items.map(renderAssignmentRow)}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
     );
   };
 
@@ -612,28 +528,26 @@ const App: React.FC = () => {
             }}
           />
         ) : null;
-      case 'ASSIGNMENT_LIST':
-        return renderAssignmentList();
-      case 'ASSIGNMENT_EDIT':
-        return (
-          <AssignmentEditor
-            classId={selectedClass?.class_id ?? 0}
-            teacherId={session.userId ?? 0}
-            assignmentType={newAssignmentTypeDb}
-            onAssignmentCreated={(classId, assignmentId) => {
-              setCreatedClassId(classId);
-              setCreatedAssignmentId(assignmentId);
-              setView('ASSIGNMENT_CREATE_SUCCESS');
-            }}
+      case 'HOME':
+        return selectedClass ? (
+          <ClassHome
+            classId={selectedClass.class_id}
+            className={selectedClass.class_name}
+            onNavigate={setView}
+            onOpenCheckin={(assignmentId) => openAssignmentPage(selectedClass.class_id, assignmentId)}
+            onOpenBriefing={(assignmentId) => openBriefing(selectedClass.class_id, assignmentId)}
+            onNewCheckin={() => startCheckin()}
           />
-        );
+        ) : null;
+      case 'CHECKINS':
+        return renderCheckinsList();
       case 'CHECKIN_NEW':
         return selectedClass ? (
           <UnitCheckinEditor
             classId={selectedClass.class_id}
             initialUnit={checkinUnit ?? undefined}
             initialLessonDate={checkinLessonDate ?? undefined}
-            onCancel={() => { refetchClassAssignments(); setView('ASSIGNMENT_LIST'); }}
+            onCancel={() => { refetchClassAssignments(); setView('CHECKINS'); }}
             onOpenApprovals={() => setView('AGENT_APPROVALS')}
             onViewCheckin={(assignmentId) => openAssignmentPage(selectedClass.class_id, assignmentId)}
           />
@@ -644,7 +558,7 @@ const App: React.FC = () => {
             <AssignmentView
               assignment={selectedAssignment}
               classId={selectedClass.class_id}
-              onViewAsStudent={() => setView('VIEW_AS_STUDENT')}
+              onBack={() => setView('CHECKINS')}
               onOpenBriefing={() => openBriefing(selectedClass.class_id, Number(selectedAssignment.id))}
               onCheckinSettingsSaved={() => {
                 // Title and dates may have changed: refresh the list and this page's copy.
@@ -658,82 +572,9 @@ const App: React.FC = () => {
                   })
                   .catch(() => refetchClassAssignments());
               }}
-              onSaveAssignment={async (updates) => {
-                if (!session.userId) return { success: false, error: 'Missing teacher session' };
-                const res = await updateAssignment(
-                  selectedClass.class_id,
-                  Number(selectedAssignment.id),
-                  {
-                    teacherId: session.userId,
-                    assignmentName: updates.assignmentName,
-                    description: updates.description,
-                    dueDate: updates.noDueDate ? '' : updates.dueDate,
-                    aiParams: updates.aiParams,
-                    maxPoints: updates.maxPoints,
-                    allowedSubmissions: updates.allowedSubmissions,
-                    attemptScoringPolicy: updates.attemptScoringPolicy,
-                  }
-                );
-                if (!res.success) return { success: false, error: res.error || 'Failed to update assignment' };
-                await refetchClassAssignments();
-                return { success: true };
-              }}
-              questionsPreview={assignmentQuestions}
-              onQuestionsUpdated={async () => {
-                await refetchClassAssignments();
-                const refreshedQuestions = await fetchAssignmentQuestions(selectedClass.class_id, Number(selectedAssignment.id));
-                setAssignmentQuestions(refreshedQuestions);
-              }}
             />
           )
           : null;
-      case 'VIEW_AS_STUDENT':
-        return selectedAssignment && selectedClass
-          ? (
-            <TeacherStudentPreview
-              assignment={selectedAssignment}
-              questionsPreview={assignmentQuestions}
-              onBack={() => setView('ASSIGNMENT_VIEW')}
-            />
-          )
-          : null;
-      case 'ASSIGNMENT_CREATE_SUCCESS':
-        return createdClassId != null && createdAssignmentId != null ? (
-          <div className="space-y-6 max-w-xl">
-            <h2 className="text-2xl font-bold text-gray-900">Assignment created</h2>
-            <p className="text-gray-600">Share this link with students so they can open the assignment.</p>
-            <div className="flex flex-wrap items-center gap-2 p-4 bg-gray-50 rounded-2xl border border-gray-200">
-              <code className="flex-1 min-w-0 break-all text-sm text-gray-800">
-                {studentLoginUrl(createdClassId, createdAssignmentId)}
-              </code>
-              <CopyStudentLinkButton classId={createdClassId} assignmentId={createdAssignmentId} />
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setCreatedClassId(null);
-                setCreatedAssignmentId(null);
-                refetchClassAssignments();
-                setView('ASSIGNMENT_LIST');
-              }}
-              className="px-5 py-2.5 rounded-full bg-gray-900 text-white text-sm font-medium hover:bg-gray-800"
-            >
-              Back to assignments
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-6 max-w-md">
-            <h2 className="text-2xl font-bold text-gray-900">Assignment created</h2>
-            <p className="text-gray-600">Your assignment has been saved.</p>
-            <button
-              type="button"
-              onClick={() => { refetchClassAssignments(); setView('ASSIGNMENT_LIST'); }}
-              className="px-5 py-2.5 rounded-full bg-gray-900 text-white text-sm font-medium hover:bg-gray-800"
-            >
-              Back to assignments
-            </button>
-          </div>
-        );
       default: {
         const agentTab = findAgentTab(view);
         if (agentTab && selectedClass) {
@@ -742,11 +583,7 @@ const App: React.FC = () => {
             <Panel
               classId={selectedClass.class_id}
               teacherId={session.userId ?? 0}
-              onStartCheckin={(unit, lessonDate) => {
-                setCheckinUnit(unit);
-                setCheckinLessonDate(lessonDate ?? null);
-                setView('CHECKIN_NEW');
-              }}
+              onStartCheckin={(unit, lessonDate) => startCheckin(unit, lessonDate ?? null)}
               onOpenCheckin={(assignmentId) => openAssignmentPage(selectedClass.class_id, assignmentId)}
               onOpenBriefing={(assignmentId) => openBriefing(selectedClass.class_id, assignmentId)}
               onOpenApprovals={() => setView('AGENT_APPROVALS')}
@@ -771,8 +608,8 @@ const App: React.FC = () => {
       {assignmentToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => !isDeleting && setAssignmentToDelete(null)}>
           <div className="bg-white rounded-2xl shadow-xl p-6 max-w-sm mx-4" onClick={(e) => e.stopPropagation()}>
-            <p className="text-gray-900 font-medium mb-2">Delete &quot;{assignmentToDelete.title}&quot; assignment?</p>
-            <p className="text-sm text-gray-600 mb-4">This action cannot be undone.</p>
+            <p className="text-gray-900 font-medium mb-2">Delete the check-in &quot;{assignmentToDelete.title}&quot;?</p>
+            <p className="text-sm text-gray-600 mb-4">Students lose access to it. This action cannot be undone.</p>
             {deleteAssignmentError && (
               <p className="text-sm font-medium mb-3" style={{ color: '#ba3638' }}>
                 {deleteAssignmentError}

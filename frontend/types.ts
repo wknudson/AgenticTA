@@ -8,12 +8,13 @@ export type ViewState =
   | 'LOGIN'
   | 'CLASS_SELECT'
   | 'CLASS_INFO'
-  | 'ASSIGNMENT_LIST'
-  | 'ASSIGNMENT_EDIT'
+  /** A class's landing page (components/home/ClassHome.tsx). */
+  | 'HOME'
+  /** The Check-ins tab: the class's check-ins and "New check-in". */
+  | 'CHECKINS'
+  /** One check-in's page (components/AssignmentView.tsx). */
   | 'ASSIGNMENT_VIEW'
-  | 'VIEW_AS_STUDENT'
-  | 'ASSIGNMENT_CREATE_SUCCESS'
-  /** "New unit check-in" (components/checkin/UnitCheckinEditor.tsx) */
+  /** "New check-in" in 3 steps (components/checkin/NewCheckinStepper.tsx) */
   | 'CHECKIN_NEW'
   | 'GRADES'
   | 'METRICS'
@@ -75,7 +76,7 @@ export interface Assignment {
   attemptScoringPolicy?: 'latest' | 'highest' | 'average';
   materials?: string[];
   assignmentLink?: string;
-  /** Flipped classroom: 'checkin' = unit check-in (games + check-in); 'graded' = legacy */
+  /** Flipped classroom: 'checkin' = unit check-in (games + check-in), the only kind now. */
   mode?: 'checkin' | 'graded' | string;
   unit?: string | null;
   /** YYYY-MM-DD of the lesson a check-in prepares for */

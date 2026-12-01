@@ -1,10 +1,12 @@
 /**
- * The agent tabs in the teacher dashboard.  Layout.tsx (via ClassTabs.tsx) and App.tsx read this
- * list, so adding or renaming a panel only touches this file and your own panel file.
+ * The agent tabs in the teacher dashboard, one tab per agent.  ClassTabs.tsx, the class Home page
+ * (components/home/ClassHome.tsx) and App.tsx read this list, so adding or renaming a panel only
+ * touches this file and your own panel file. Home, Check-ins and Class are not agent panels;
+ * ClassTabs.tsx places them around these.
  */
 import React from 'react';
+import { CalendarDays, FolderOpen, Inbox, Lightbulb, RefreshCw, type LucideIcon } from 'lucide-react';
 import ApprovalsInbox from './ApprovalsInbox';
-import GamesPanel from './GamesPanel';
 import InsightsPanel from './InsightsPanel';
 import LibraryPanel from './LibraryPanel';
 import MaterialsPanel from './MaterialsPanel';
@@ -14,39 +16,48 @@ export interface AgentPanelProps {
   classId: number;
   teacherId: number;
   /**
-   * Navigation: open "New unit check-in" with this Library unit preselected (null = no preference)
+   * Navigation: open "New check-in" with this Library unit preselected (null = no preference)
    * and, optionally, this lesson day (YYYY-MM-DD). App.tsx wires these.
    */
   onStartCheckin?: (unit: string | null, lessonDate?: string) => void;
-  /** Open a published check-in's page (Assignments > the check-in). */
+  /** Open a published check-in's page (Check-ins > the check-in). */
   onOpenCheckin?: (assignmentId: number) => void;
   /** Open the before-class briefing on this check-in. */
   onOpenBriefing?: (assignmentId: number) => void;
   onOpenApprovals?: () => void;
 }
 
-/** Which class tab group a panel sits under (components/ClassTabs.tsx). */
-export type AgentTabGroup = 'plan' | 'insights' | 'approvals';
-
 export interface AgentTab {
   view: `AGENT_${string}`;
   label: string;
+  icon: LucideIcon;
+  /** One plain sentence on what the agent does (the Home page's assistant cards). */
+  blurb: string;
   component: React.FC<AgentPanelProps>;
-  /** Defaults to 'plan'. */
-  group?: AgentTabGroup;
 }
 
+/** In tab order; Check-ins (CHECKINS) sits between Calendar and Insights. */
 export const AGENT_TABS: AgentTab[] = [
-  { view: 'AGENT_LIBRARY', label: 'Library', component: LibraryPanel, group: 'plan' },          // Will
-  { view: 'AGENT_SCHEDULER', label: 'Scheduler', component: SchedulerPanel, group: 'plan' },    // Teammate B
-  { view: 'AGENT_MATERIALS', label: 'Update materials', component: MaterialsPanel, group: 'plan' }, // Teammate C
-  { view: 'AGENT_GAMES', label: 'Study games', component: GamesPanel, group: 'plan' },          // Teammate D
-  { view: 'AGENT_INSIGHTS', label: 'Insights', component: InsightsPanel, group: 'insights' },   // Teammate B
   {
-    view: 'AGENT_APPROVALS',
-    label: 'Approvals',
+    view: 'AGENT_LIBRARY', label: 'Library', icon: FolderOpen, component: LibraryPanel,
+    blurb: 'Files your handouts, notes and tests by unit, and flags anything it isn\'t sure about.',
+  },
+  {
+    view: 'AGENT_SCHEDULER', label: 'Calendar', icon: CalendarDays, component: SchedulerPanel,
+    blurb: 'Builds the class calendar from your files and suggests a lesson day for each check-in.',
+  },
+  {
+    view: 'AGENT_INSIGHTS', label: 'Insights', icon: Lightbulb, component: InsightsPanel,
+    blurb: 'Finds what students got wrong and writes a short briefing before class.',
+  },
+  {
+    view: 'AGENT_MATERIALS', label: 'Materials', icon: RefreshCw, component: MaterialsPanel,
+    blurb: 'Suggests updates to your materials based on how students did.',
+  },
+  {
+    view: 'AGENT_APPROVALS', label: 'Approvals', icon: Inbox,
     component: ({ classId }) => <ApprovalsInbox classId={classId} />,
-    group: 'approvals',
+    blurb: 'Everything an assistant wants to publish waits here for your OK.',
   },
 ];
 

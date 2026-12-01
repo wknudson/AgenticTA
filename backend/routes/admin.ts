@@ -2,7 +2,7 @@ import express from 'express';
 import bcrypt from 'bcrypt';
 import { query } from '../db/connection.js';
 import { requireAdminAuth } from '../auth/adminToken.js';
-import { weeklySignals } from './metricsPayload.js';
+import { CHECKIN_WEEK_SQL, classGradesPayload, weeklySignals } from './metricsPayload.js';
 
 const router = express.Router();
 
@@ -183,8 +183,7 @@ router.get('/metrics/global', async (req: express.Request, res: express.Response
          sm.week_start_date,
          sm.week_end_date,
          sm.week_number,
-         AVG(sm.accuracy_score) AS accuracy_score,
-         AVG(sm.understanding_score) AS understanding_score,
+                  AVG(sm.understanding_score) AS understanding_score,
          AVG(sm.practice_score) AS practice_score,
          AVG(sm.first_try_accuracy) AS first_try_accuracy,
          AVG(sm.fixed_with_help) AS fixed_with_help
@@ -194,6 +193,7 @@ router.get('/metrics/global', async (req: express.Request, res: express.Response
        INNER JOIN classes c ON c.class_id = sm.class_id
        INNER JOIN subjects s ON s.subject_id = c.subject_id
        WHERE LOWER(TRIM(sc.status)) = 'active'
+         AND ${CHECKIN_WEEK_SQL}
          AND (${filterSql})
        GROUP BY sm.week_start_date, sm.week_end_date, sm.week_number
        ORDER BY sm.week_start_date DESC NULLS LAST, sm.week_number DESC
@@ -258,99 +258,7 @@ router.get('/classes/:classId/grades', async (req: express.Request, res: express
     if (!Number.isFinite(classId)) {
       return res.status(400).json({ success: false, error: 'Invalid class id' });
     }
-
-    const assignmentsResult = await query(
-      `SELECT assignment_id, assignment_name, description, ai_params, type, max_points, due_date, allowed_submissions,
-              COALESCE(keep_type, attempt_scoring_policy) AS keep_type, mode, unit
-       FROM assignments
-       WHERE class_id = $1
-       ORDER BY due_date ASC NULLS LAST`,
-      [classId]
-    );
-
-    const studentsResult = await query(
-      `SELECT s.student_id, s.first_name, s.last_name
-       FROM student_classes sc
-       JOIN students s ON s.student_id = sc.student_id
-       WHERE sc.class_id = $1 AND LOWER(TRIM(sc.status)) = 'active'
-       ORDER BY s.last_name ASC, s.first_name ASC`,
-      [classId]
-    );
-
-    const gradesResult = await query(
-      `SELECT sg.student_id, sg.assignment_id, sg.points_earned, sg.percentage,
-              sg.letter_grade, sg.submission_date, sg.understanding_score,
-              sg.practice_mastery, sg.first_try_accuracy, sg.fixed_with_help
-       FROM student_grades sg
-       JOIN assignments a ON a.assignment_id = sg.assignment_id
-       WHERE a.class_id = $1`,
-      [classId]
-    );
-
-    const gradeMap = new Map<number, Map<number, any>>();
-    for (const g of gradesResult.rows as any[]) {
-      if (!gradeMap.has(g.assignment_id)) {
-        gradeMap.set(g.assignment_id, new Map());
-      }
-      gradeMap.get(g.assignment_id)!.set(g.student_id, g);
-    }
-
-    const students = (studentsResult.rows as any[]).map((s) => ({
-      studentId: s.student_id,
-      firstName: s.first_name,
-      lastName: s.last_name,
-    }));
-
-    const assignments = (assignmentsResult.rows as any[]).map((a) => {
-      const assignGrades = gradeMap.get(a.assignment_id);
-      const studentGrades = students.map((s) => {
-        const grade = assignGrades?.get(s.studentId);
-        return {
-          studentId: s.studentId,
-          firstName: s.firstName,
-          lastName: s.lastName,
-          submitted: !!grade,
-          pointsEarned: grade?.points_earned ?? null,
-          percentage: grade?.percentage ?? null,
-          letterGrade: grade?.letter_grade ?? null,
-          submissionDate: grade?.submission_date ?? null,
-          understandingScore: grade?.understanding_score ?? null,
-          practiceMastery: grade?.practice_mastery ?? null,
-          firstTryAccuracy: grade?.first_try_accuracy ?? null,
-          fixedWithHelp: grade?.fixed_with_help ?? null,
-        };
-      });
-      const submitted = studentGrades.filter((s) => s.submitted);
-      const avg = (values: Array<number | null>) => {
-        const nums = values.filter((v): v is number => v != null);
-        if (nums.length === 0) return null;
-        return nums.reduce((sum, v) => sum + v, 0) / nums.length;
-      };
-      return {
-        assignmentId: a.assignment_id,
-        assignmentName: a.assignment_name,
-        description: a.description,
-        aiParams: a.ai_params,
-        type: a.type,
-        mode: a.mode === 'checkin' ? 'checkin' : 'graded',
-        unit: a.unit ?? null,
-        maxPoints: a.max_points,
-        dueDate: a.due_date,
-        allowedSubmissions: a.allowed_submissions,
-        attemptScoringPolicy: a.keep_type,
-        averages: {
-          // percentage: the score on graded work, completion on check-ins
-          accuracy: avg(submitted.map((s) => s.percentage)),
-          understanding: avg(submitted.map((s) => s.understandingScore)),
-          practiceMastery: avg(submitted.map((s) => s.practiceMastery)),
-          firstTryAccuracy: avg(submitted.map((s) => s.firstTryAccuracy)),
-          fixedWithHelp: avg(submitted.map((s) => s.fixedWithHelp)),
-        },
-        students: studentGrades,
-      };
-    });
-
-    return res.json({ success: true, assignments });
+    return res.json({ success: true, assignments: await classGradesPayload(classId) });
   } catch (err) {
     console.error('admin class grades error:', err);
     return res.status(500).json({ success: false, error: 'Failed to fetch grades' });
@@ -374,16 +282,16 @@ router.get('/classes/:classId/metrics/students', async (req: express.Request, re
     );
 
     const metricsRes = await query(
-      `SELECT student_id, accuracy_score, understanding_score, practice_score, first_try_accuracy, fixed_with_help
+      `SELECT student_id, understanding_score, practice_score, first_try_accuracy, fixed_with_help
        FROM (
-         SELECT sm.student_id, sm.accuracy_score, sm.understanding_score,
+         SELECT sm.student_id, sm.understanding_score,
            sm.practice_score, sm.first_try_accuracy, sm.fixed_with_help,
            ROW_NUMBER() OVER (
              PARTITION BY sm.student_id
              ORDER BY sm.week_start_date DESC NULLS LAST, sm.week_number DESC
            ) AS rn
          FROM student_metrics sm
-         WHERE sm.class_id = $1
+         WHERE sm.class_id = $1 AND ${CHECKIN_WEEK_SQL}
        ) latest
        WHERE rn = 1
        ORDER BY student_id`,
@@ -438,14 +346,14 @@ router.get('/classes/:classId/metrics/students/:studentId', async (req: express.
          sm.week_start_date,
          sm.week_end_date,
          sm.week_number,
-         sm.accuracy_score,
-         sm.understanding_score,
+                  sm.understanding_score,
          sm.practice_score,
          sm.first_try_accuracy,
          sm.fixed_with_help
        FROM student_metrics sm
        WHERE sm.student_id = $1
          AND sm.class_id = $2
+         AND ${CHECKIN_WEEK_SQL}
        ORDER BY sm.week_start_date DESC NULLS LAST, sm.week_number DESC
        LIMIT 8`,
       [studentId, classId]
@@ -486,15 +394,14 @@ router.get('/classes/:classId/metrics/class-averages', async (req: express.Reque
          sm.week_start_date,
          sm.week_end_date,
          sm.week_number,
-         AVG(sm.accuracy_score) AS accuracy_score,
-         AVG(sm.understanding_score) AS understanding_score,
+                  AVG(sm.understanding_score) AS understanding_score,
          AVG(sm.practice_score) AS practice_score,
          AVG(sm.first_try_accuracy) AS first_try_accuracy,
          AVG(sm.fixed_with_help) AS fixed_with_help
        FROM student_metrics sm
        INNER JOIN student_classes sc
          ON sc.student_id = sm.student_id AND sc.class_id = sm.class_id
-       WHERE sm.class_id = $1 AND LOWER(TRIM(sc.status)) = 'active'
+       WHERE sm.class_id = $1 AND LOWER(TRIM(sc.status)) = 'active' AND ${CHECKIN_WEEK_SQL}
        GROUP BY sm.week_start_date, sm.week_end_date, sm.week_number
        ORDER BY sm.week_start_date DESC NULLS LAST, sm.week_number DESC
        LIMIT 8`,

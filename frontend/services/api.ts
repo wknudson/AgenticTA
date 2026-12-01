@@ -136,88 +136,6 @@ export async function enrollStudentByClassCode(studentId: number, classCode: str
   return { success: true };
 }
 
-/** Attach a PDF to an existing assignment. assignmentId is required (assignment must be created first). */
-export async function uploadAssignmentPdf(
-  classId: number,
-  teacherId: number,
-  file: File,
-  assignmentName: string,
-  assignmentId: number
-): Promise<{ success: boolean; assignmentId?: number; error?: string }> {
-  const formData = new FormData();
-  formData.append('pdf', file);
-  formData.append('teacherId', String(teacherId));
-  formData.append('assignmentName', assignmentName);
-  formData.append('assignmentId', String(assignmentId));
-  const res = await fetch(`${API_BASE}/api/classes/${classId}/assignments/pdf`, {
-    method: 'POST',
-    body: formData,
-  });
-  const data = await res.json();
-  if (!res.ok) return { success: false, error: data.error || 'Upload failed' };
-  return { success: true, assignmentId: data.assignmentId };
-}
-
-export async function createAssignment(
-  classId: number,
-  teacherId: number,
-  assignmentName: string,
-  dueDate: string,
-  description?: string,
-  aiParams?: string,
-  questionTypes?: string[],
-  maxPoints?: number,
-  allowedSubmissions?: number,
-  attemptScoringPolicy?: 'latest' | 'highest' | 'average',
-  assignmentType?: string,
-  pdfSummary?: string | null
-): Promise<{ success: boolean; assignmentId?: number; error?: string }> {
-  const res = await fetch(`${API_BASE}/api/classes/${classId}/assignments`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      teacherId,
-      assignmentName,
-      dueDate,
-      description: description || '',
-      aiParams: aiParams ?? null,
-      questionTypes: questionTypes?.length ? questionTypes.join(',') : null,
-      type: assignmentType ?? null,
-      maxPoints: typeof maxPoints === 'number' ? maxPoints : 100,
-      allowedSubmissions: typeof allowedSubmissions === 'number' ? allowedSubmissions : 1,
-      attemptScoringPolicy: attemptScoringPolicy ?? 'latest',
-      pdfSummary: pdfSummary ?? null,
-    }),
-  });
-  const data = await res.json();
-  if (!res.ok) return { success: false, error: data.error || 'Failed to create assignment' };
-  return { success: true, assignmentId: data.assignment?.assignment_id };
-}
-
-export async function updateAssignment(
-  classId: number,
-  assignmentId: number,
-  payload: {
-    teacherId: number;
-    assignmentName: string;
-    description?: string;
-    dueDate?: string;
-    aiParams?: string;
-    maxPoints?: number;
-    allowedSubmissions?: number;
-    attemptScoringPolicy?: 'latest' | 'highest' | 'average';
-  }
-): Promise<{ success: boolean; assignment?: any; error?: string }> {
-  const res = await fetch(`${API_BASE}/api/classes/${classId}/assignments/${assignmentId}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  if (!res.ok || !data?.success) return { success: false, error: data?.error || 'Failed to update assignment' };
-  return { success: true, assignment: data.assignment };
-}
-
 export type SavedQuestionPayload = {
   questionText: string;
   questionType?: 'multiple_choice' | 'select_all_that_apply' | 'true_false' | 'short_answer' | string;
@@ -227,30 +145,6 @@ export type SavedQuestionPayload = {
   falseAnswers: string[];
 };
 
-export async function saveAssignmentQuestions(
-  classId: number,
-  assignmentId: number,
-  questions: SavedQuestionPayload[],
-  options?: {
-    assignmentMaxPoints?: number;
-  }
-): Promise<{ success: boolean; error?: string }> {
-  const res = await fetch(
-    `${API_BASE}/api/classes/${classId}/assignments/${assignmentId}/questions`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        questions,
-        assignmentMaxPoints: options?.assignmentMaxPoints,
-      }),
-    }
-  );
-  const data = await res.json();
-  if (!res.ok) return { success: false, error: data.error || 'Failed to save questions' };
-  return { success: true };
-}
-
 export interface AssignmentQuestionPreview {
   questionId: number;
   sortOrder: number;
@@ -258,18 +152,6 @@ export interface AssignmentQuestionPreview {
   questionType?: string;
   maxPoints?: number;
   options: { optionText: string; isCorrect: number }[];
-}
-
-export async function fetchAssignmentQuestions(
-  classId: number,
-  assignmentId: number
-): Promise<AssignmentQuestionPreview[]> {
-  const res = await fetch(
-    `${API_BASE}/api/classes/${classId}/assignments/${assignmentId}/questions`
-  );
-  if (!res.ok) throw new Error('Failed to fetch questions');
-  const data = await res.json();
-  return data.questions ?? [];
 }
 
 export async function deleteAssignment(
@@ -667,36 +549,17 @@ export async function fetchStudentAssignment(
   const res = await fetch(`${API_BASE}/api/student/assignments/${classId}/${assignmentId}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  const data = (await res.json()) as StudentAssignmentPayload;
+  const data = (await res.json().catch(() => null)) as StudentAssignmentPayload | null;
   if (!res.ok || !data?.success) {
-    throw new Error(data?.error || 'Failed to load assignment');
+    throw new StudentAssignmentError(data?.error || 'Failed to load assignment', res.status);
   }
   return data;
 }
 
-export async function submitStudentAssignment(
-  classId: number,
-  assignmentId: number,
-  token: string,
-  answers: Array<{ questionId: number; selectedOptionIds?: number[]; responseText?: string }>
-): Promise<{
-  success: boolean;
-  submission: { attemptNumber: number; attemptsRemaining: number };
-  grade: { pointsEarned: number | null; percentage: number | null; letterGrade: string | null; understandingScore?: number | null; aiDependencyScore?: number | null; engagementScore?: number | null };
-  questionResults?: Array<{ questionId: number; isCorrect: number | null }>;
-  error?: string;
-}> {
-  const res = await fetch(`${API_BASE}/api/student/assignments/${classId}/${assignmentId}/submit`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ answers }),
-  });
-  const data = await res.json();
-  if (!res.ok || !data?.success) {
-    throw new Error(data?.error || 'Failed to submit assignment');
+/** fetchStudentAssignment's error, with the HTTP status (404 = no such assignment any more). */
+export class StudentAssignmentError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+    this.name = 'StudentAssignmentError';
   }
-  return data;
 }

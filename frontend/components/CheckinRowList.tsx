@@ -1,5 +1,5 @@
 /**
- * The "Unit check-ins" rows on the Assignments list: class progress (done / in progress / not
+ * The rows on the Check-ins tab: class progress (done / in progress / not
  * started), a Live / Due today / Due tomorrow / Closed chip, and drafts still waiting for their
  * publish approval. Rows come from the Express assignments list; the agents service adds the
  * counts, status and drafts (GET /agents/misconceptions/checkins?overview=true). If that service
@@ -56,7 +56,7 @@ function statusChip(status: CheckinStatus, dueIso: string | null | undefined): {
 const sortDay = (lesson: string | null | undefined, due: string | null | undefined) =>
   (lesson || (due ? due.slice(0, 10) : '') || '').slice(0, 10);
 
-const ProgressBar: React.FC<{ counts: CheckinCounts }> = ({ counts }) => {
+export const ProgressBar: React.FC<{ counts: CheckinCounts }> = ({ counts }) => {
   const { total, complete, not_started: notStarted } = counts;
   const inProgress = counts.practicing + counts.checkin;
   if (!total) return <p className="text-xs text-gray-400 mt-2">No students in this class yet</p>;
@@ -149,7 +149,7 @@ const CheckinRowList: React.FC<CheckinRowListProps> = ({ classId, checkins, onOp
   const drafts: CheckinDraft[] = overview?.drafts ?? [];
 
   if (checkins.length === 0 && drafts.length === 0) {
-    return <p className="text-gray-400 text-sm italic px-1">No unit check-ins yet.</p>;
+    return <p className="text-gray-400 text-sm italic px-1">No check-ins yet. Make one with “New check-in” above.</p>;
   }
 
   return (
