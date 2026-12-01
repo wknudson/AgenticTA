@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 
 import httpx
@@ -53,10 +54,26 @@ def require_class(actor: Actor, class_id: int) -> None:
 
 async def authorize_request(request: Request, actor: Actor = Depends(authenticate)) -> None:
     path = request.url.path.rstrip("/")
-    # Students may read only their published calendar through this service.
     if actor.role == "student":
-        calendar = path in {"/agents/scheduler/events", "/agents/scheduler/calendar.ics"}
-        if request.method != "GET" or not calendar:
+        allowed = {
+            "/agents/scheduler/events": {"GET"},
+            "/agents/scheduler/calendar.ics": {"GET"},
+            "/agents/scheduler/term": {"GET"},
+            "/agents/games/practice/{assignment_id}": {"GET"},
+            "/agents/games/practice/{assignment_id}/answer": {"POST"},
+            "/agents/tutor/checkin/{assignment_id}": {"GET"},
+            "/agents/tutor/checkin/{assignment_id}/answer": {"POST"},
+            "/agents/tutor/checkin/{assignment_id}/fix": {"POST"},
+            "/agents/tutor/checkin/{assignment_id}/chat": {"POST"},
+            "/agents/tutor/checkin/{assignment_id}/chat/{question_id}": {"GET"},
+        }
+        permitted = any(
+            request.method in methods and re.fullmatch(
+                re.sub(r"\{\w+\}", r"[0-9]+", template), path
+            )
+            for template, methods in allowed.items()
+        )
+        if not permitted:
             raise HTTPException(403, "This action requires a teacher session.")
         if path.endswith("/events") and request.query_params.get("status") != "published":
             raise HTTPException(403, "Students can access only published events.")
@@ -82,7 +99,10 @@ async def authorize_request(request: Request, actor: Actor = Depends(authenticat
                 raise HTTPException(422, "Invalid class ID.")
     # Resolve IDs from the database, never from caller-supplied ownership claims.
     resources = {"file_id": ("library_files", "file_id"), "approval_id": ("approvals", "approval_id"),
-                 "insight_id": ("misconception_insights", "insight_id")}
+                 "insight_id": ("misconception_insights", "insight_id"),
+                 "assignment_id": ("assignments", "assignment_id"),
+                 "package_id": ("unit_packages", "package_id"),
+                 "event_id": ("calendar_events", "event_id")}
     with connect() as conn:
         for parameter, (table, column) in resources.items():
             if parameter not in request.path_params:

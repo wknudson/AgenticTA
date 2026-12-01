@@ -26,6 +26,7 @@ def validate_resources(args: dict, class_id: int | None) -> None:
         "draft_file_id": ("library_files", "file_id"),
         "assignment_id": ("assignments", "assignment_id"),
         "activity_id": ("study_activities", "activity_id"),
+        "package_id": ("unit_packages", "package_id"),
         "event_ids": ("calendar_events", "event_id"),
     }
     with connect() as conn:

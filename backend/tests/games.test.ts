@@ -140,6 +140,7 @@ test('Express and Python complete the authenticated publish, play, and insight f
   python = spawn(executable, ['-B', '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '0'], {
     cwd: path.resolve('agents'), windowsHide: true,
     env: { ...process.env, AGENTICTA_AUTH_URL: base, LANGSMITH_TRACING: 'false',
+      STUDENT_JWT_SECRET: 'python-does-not-verify-express-tokens-locally',
       AGENTICTA_AGENT_ENV_DIR: path.join(path.dirname(process.env.SQLITE_DB_PATH!), 'empty-agent-env'),
       OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '', GOOGLE_API_KEY: '',
       AGENTICTA_EMBEDDINGS: 'fake', AGENTICTA_AI_QUEUE_WORKER: '0' },
@@ -195,4 +196,13 @@ test('Express and Python complete the authenticated publish, play, and insight f
   assert.equal(stats.items[0].practiceAgain, 3);
   assert.equal((await agentRequest('/scheduler/events?class_id=1&status=published', student)).status, 200);
   assert.equal((await agentRequest('/scheduler/events?class_id=1', student)).status, 403);
+  assert.equal((await agentRequest('/scheduler/term?class_id=1', student)).status, 200);
+  const checkinId = Number(db.prepare(
+    "INSERT INTO assignments (class_id, assignment_name, type, max_points, mode, due_date) VALUES (1, 'Session integration check-in', 'Homework', 10, 'checkin', '2099-01-01')",
+  ).run().lastInsertRowid);
+  assert.equal((await agentRequest(`/games/practice/${checkinId}`, student)).status, 200);
+  assert.equal((await agentRequest(`/tutor/checkin/${checkinId}`, student)).status, 200);
+  assert.equal((await agentRequest(`/tutor/checkin/${checkinId}/settings`, student)).status, 403);
+  assert.equal((await agentRequest(`/tutor/checkin/${checkinId}/settings`, teacher)).status, 200);
+  assert.equal((await agentRequest(`/games/practice/${checkinId}`, issueStudentToken(8))).status, 403);
 });

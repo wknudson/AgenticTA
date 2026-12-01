@@ -69,6 +69,26 @@ def test_approval_cannot_spoof_role_identity_or_target(client, identity):
     assert approvals.get(approval_id)['decided_by'] == 'admin:1'
 
 
+def test_checkin_routes_use_verified_identity_and_class_ownership(client, identity):
+    from tests.checkin_fixtures import ENROLLED, NOT_ENROLLED, make_checkin
+
+    checkin = make_checkin()
+    assignment_id = checkin.assignment_id
+    identity('student', ENROLLED[0])
+    assert client.get(f'/agents/games/practice/{assignment_id}').status_code == 200
+    assert client.get('/agents/scheduler/term?class_id=3').status_code == 200
+    assert client.get(f'/agents/tutor/checkin/{assignment_id}/settings').status_code == 403
+    assert client.patch(f'/agents/tutor/checkin/{assignment_id}/settings', json={}).status_code == 403
+    identity('student', NOT_ENROLLED)
+    assert client.get(f'/agents/games/practice/{assignment_id}').status_code == 403
+    identity('teacher', 1)
+    assert client.get(f'/agents/tutor/checkin/{assignment_id}/settings').status_code == 403
+    with connect() as conn:
+        owner = conn.execute('SELECT teacher_id FROM classes WHERE class_id = 3').fetchone()['teacher_id']
+    identity('teacher', owner)
+    assert client.get(f'/agents/tutor/checkin/{assignment_id}/settings').status_code == 200
+
+
 def test_resource_id_and_unscoped_approval_reads_do_not_leak(client, identity):
     group = approvals.create_group('auth-fixture', None, None, [{'name': 'test_global', 'args': {}}])
     identity('teacher', 1)
