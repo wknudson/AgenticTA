@@ -32,19 +32,26 @@ agents/
 
 ## Using the shared Ollama model without the homelab mesh
 
-The `misconceptions` agent (and anyone else who sets `MODEL_*=ollama:...`) talks to a shared
-Ollama instance (`qwen2.5:7b`) running on a homelab box. If you're on the WireGuard mesh,
-nothing below applies to you — `OLLAMA_BASE_URL` already defaults to the mesh address and
-there's no auth in front of it.
-
-If you're **not** on the mesh (e.g. cloning this repo on your own laptop for the class
-project), the shared Ollama server is also reachable over the internet through a
-Cloudflare Tunnel, gated by a shared secret so it isn't wide open. In your own agent's
-`.env` (gitignored, never commit real values), set:
+The `misconceptions`, `materials`, and `games` agents (and anyone else who sets
+`MODEL_*=ollama:...`) talk to a shared Ollama instance (`qwen2.5:7b`) running on a homelab
+box. Most teammates are **not** on that homelab's WireGuard mesh, so `.env.example`
+defaults `OLLAMA_BASE_URL` to the public path: a Cloudflare Tunnel in front of a small
+auth proxy, gated by a shared secret so it isn't wide open. `npm run setup` copies this
+default into your own agent `.env` (gitignored, never commit real values) — just fill in
+the key:
 
 ```
 OLLAMA_BASE_URL=https://ollama-agentic-ta.cajuncloudservices.com
 OLLAMA_API_KEY=<ask a teammate for the current shared key>
+```
+
+If you *are* on the homelab's WireGuard mesh (currently just the project owner), use the
+direct, lower-latency path instead — no key needed since there's no proxy in front of it
+on that path — by overriding in your own `.env`:
+
+```
+OLLAMA_BASE_URL=http://10.20.0.3:11434
+OLLAMA_API_KEY=
 ```
 
 `OLLAMA_API_KEY` is sent as `Authorization: Bearer <key>` on every request to
