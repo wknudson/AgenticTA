@@ -24,8 +24,8 @@
 #                          and it's already cheap, so there's little to gain by moving it.
 #
 #   materials/planner      stays API (claude-sonnet-5-5).  Real reasoning: finds every
-#                          affected document and assignment, decomposes the work with
-#                          write_todos, and drives 8 tools across a multi-step plan.
+#                          affected document and assignment, decomposes the work and
+#                          drives 8 tools across a multi-step plan.
 #
 #   materials/editor       -> LOCAL (ollama qwen2.5:7b).  Confirmed this is a single
 #                          structured-output call per document (LLMEditor.edit ->

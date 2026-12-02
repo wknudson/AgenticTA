@@ -7,7 +7,7 @@
 | Will | `agents/app/agents/filing`, `agents/app/agents/tutor`, `agents/app/shared/library.py` | `LibraryPanel.tsx` |
 | Teammate B | `agents/app/agents/scheduler`, `agents/app/agents/misconceptions` | `SchedulerPanel.tsx`, `InsightsPanel.tsx` |
 | Teammate C | `agents/app/agents/materials` | `MaterialsPanel.tsx` |
-| Teammate D | `agents/app/agents/games` | `GamesPanel.tsx` (+ student game player) |
+| Teammate D | `agents/app/agents/games` | Modules workspace (`frontend/components/modules`) + student game player |
 
 Shared files (`agents/app/shared/*` except `library.py`, `agents/config.yaml`, `frontend/components/agents/registry.tsx`, `AgentPanelShell.tsx`, `ApprovalsInbox.tsx`): **change them in a small PR of their own** and tell the team, because everyone depends on them.
 

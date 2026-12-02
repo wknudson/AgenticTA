@@ -16,11 +16,6 @@ export interface MaterialsRunSummary {
   updated_at: string | null;
 }
 
-export interface Todo {
-  content: string;
-  status: 'pending' | 'in_progress' | 'completed';
-}
-
 export type Step =
   | { kind: 'message'; text: string }
   | {
@@ -100,7 +95,6 @@ export interface Usage {
 }
 
 export interface MaterialsRun extends MaterialsRunSummary {
-  todos: Todo[];
   steps: Step[];
   revisions: Revision[];
   assignment_changes: AssignmentChange[];

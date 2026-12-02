@@ -195,7 +195,6 @@ def test_teacher_edit_of_assignment_is_what_gets_applied(client):
     step = next(s for s in detail["steps"] if s.get("tool") == "update_assignment")
     assert step["status"] == "done" and "2026-11-20" in step["result"] and "teacher's edit" in step["result"]
     assert "1 assignment(s) changed" in detail["output"]
-    assert all(t["status"] == "completed" for t in detail["todos"])
 
 
 def test_run_detail_shows_plan_steps_and_diffs(client):
@@ -203,7 +202,6 @@ def test_run_detail_shows_plan_steps_and_diffs(client):
     out = client.post("/agents/materials/demo", params={"class_id": class_id}).json()
     detail = client.get(f"/agents/materials/runs/{out['thread_id']}", params={"class_id": class_id}).json()
     assert detail["status"] == "waiting_for_approval" and detail["pending_approvals"] == 4
-    assert detail["todos"] and detail["todos"][0]["content"].startswith("Find every document")
     tools = [s["tool"] for s in detail["steps"] if s["kind"] == "tool"]
     assert tools.count("draft_revision") == 3 and "shift_dates" in tools
     for rev in detail["revisions"]:

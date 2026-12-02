@@ -67,7 +67,7 @@ through it — the model-management endpoints are blocked even with a valid key.
 |---|---|---|
 | filing | plain functions + `@traceable` | not everything needs an agent (Phase 1) |
 | scheduler | `create_agent` + HITL middleware | LLM reasons, deterministic tools compute |
-| materials | `create_agent` + TodoList / Summarization / HITL | planning vs execution, multi-model |
+| materials | `create_agent` + Summarization (solo) / HITL | planning vs execution, multi-model |
 | games | hand-built `StateGraph` + `interrupt()` | graph engineering, independent reviewer |
 | misconceptions | pipeline on a local model | privacy-driven model choice |
 | tutor | `create_agent`, read-only tools | an agent that is deliberately not allowed to act |

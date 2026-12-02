@@ -53,7 +53,7 @@ When the integration pass wires these in, it should:
    `teaching-improvements`, `calendar`) instead of the heuristic in
    `TeacherHome.tsx`'s `useWorkspaceReviewSignals` (see the TODO there) — ideally each workspace
    grows its own "pending" endpoint rather than everyone sharing `/agents/approvals`.
-4. Decide whether `GamesPanel`/`InsightsPanel`/`MaterialsPanel`/`ApprovalsInbox` become
+4. (`GamesPanel` and `MaterialsPanel` are retired.) Decide whether `InsightsPanel`/`ApprovalsInbox` become
    sub-sections of the new Modules/Teaching Improvements panels, or are retired outright — out
    of scope for this pass.
 

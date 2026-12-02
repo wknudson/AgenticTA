@@ -8,7 +8,7 @@
                                               pre-filled caller of the same runner -- it is not a separate code path.
     POST /agents/materials/demo?class_id=     offline run (no keys): moves the Unit 3 quiz a week, pauses for approval
     GET  /agents/materials/runs?class_id=     recent instructions
-    GET  /agents/materials/runs/{thread_id}?class_id=   plan (todos), steps, revisions with side-by-side diffs, assignment changes, usage
+    GET  /agents/materials/runs/{thread_id}?class_id=   steps, revisions with side-by-side diffs, assignment changes, usage
     GET  /agents/materials/revisions/{file_id}/docx     the new version as .docx (file_id = the draft's library file)
     GET  /agents/materials/revisions/{revision_id}/diff a single revision's structured diff (revision_id = material_revisions.revision_id,
                                               NOT a file id), for a frontend diff view that doesn't want the whole run
@@ -168,7 +168,7 @@ def _steps(messages: list[Any]) -> tuple[list[dict[str, Any]], dict[str, int]]:
                 status = "error"
             edited = res is not None and "human reviewer replaced" in str(res.content)
             steps.append({"kind": "tool", "id": tc["id"], "tool": tc["name"],
-                          "args": _clip({k: v for k, v in tc["args"].items() if k != "todos"}),
+                          "args": _clip(tc["args"]),
                           "status": status,
                           "result": None if res is None else (
                               str(res.content) if rejected else _result_line(tc["name"], res.content, edited))})
@@ -275,7 +275,6 @@ def run_detail(thread_id: str, class_id: int | None = None) -> dict[str, Any]:
             models["editor"] = f"{e['provider']}:{e['model']}"
     return {
         **run_info,
-        "todos": values.get("todos") or [],
         "steps": steps,
         "revisions": revisions,
         "assignment_changes": assignment_changes,
