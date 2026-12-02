@@ -1,36 +1,42 @@
 /**
- * A class's Home page (view HOME, the default when a class opens): the next lesson's check-in,
- * what needs the teacher, and one card per assistant (agent tab) with a live status line.
- * Existing endpoints only:
- *   - GET /agents/scheduler/feed            (schedulerFeedApi)  next check-in, its progress, drafts
- *   - GET /agents/misconceptions/checkins   (classOverviewApi)  check-ins due soon
- *   - GET /agents/approvals                 (countPendingApprovals)
+ * The teacher's Home page (view HOME), part of the nav consolidation into Home | Class | Modules | Teaching Improvements | Library | Calendar
+ * (see components/nav/README.md for the full integration contract). Summarizes: the next lesson,
+ * what needs the teacher's attention, and one card per workspace.
+ *
+ * Data sources (existing endpoints):
+ *   - GET /agents/scheduler/feed            (schedulerFeedApi)   next check-in, its progress, drafts
+ *   - GET /agents/misconceptions/checkins   (classOverviewApi)   check-ins due soon
  *   - GET /agents/filing/files              (library/libraryApi) files filed / to review
+ *   - GET /agents/approvals                 (agentsApi)          pending approvals, bucketed below
  * Each call fails on its own: a card whose data didn't load just shows no status.
+ *
+ * "What needs review" buckets GET /agents/approvals by action_name with the same rule as the nav
+ * badges: Teaching Improvements counts every pending approval (its review queue lists them all).
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertCircle, ArrowRight, CalendarDays, CheckCircle2, ClipboardCheck, FileWarning, FolderOpen, Hourglass,
-  Inbox, Lightbulb, Loader2, Plus, type LucideIcon,
+  AlertCircle, ArrowRight, CalendarDays, CheckCircle2, FileWarning, FolderOpen, Hourglass,
+  Inbox, LayoutGrid, Loader2, Plus, TrendingUp, Users, type LucideIcon,
 } from 'lucide-react';
 import type { ViewState } from '../../types';
 import { AGENT_TABS } from '../agents/registry';
+import { listApprovals } from '../../services/agentsApi';
 import { listFiles, type LibraryFile } from '../agents/library/libraryApi';
 import { ProgressBar } from '../CheckinRowList';
 import { formatDay, formatDue, isoDay } from '../checkin/format';
 import { getSchedulerFeed, type FeedCheckin, type SchedulerFeed } from '../../services/schedulerFeedApi';
-import { countPendingApprovals, getCheckinOverview, type ClassCheckinOverview } from '../../services/classOverviewApi';
+import { getCheckinOverview, type ClassCheckinOverview } from '../../services/classOverviewApi';
 
-interface ClassHomeProps {
+interface TeacherHomeProps {
   classId: number;
   className?: string;
-  /** Go to a tab. */
+  /** Go to a nav item's view. */
   onNavigate: (view: ViewState) => void;
-  /** Open a check-in's page. */
+  /** Open a check-in's page (today lives under Modules). */
   onOpenCheckin: (assignmentId: number) => void;
   /** Open the before-class briefing for a check-in. */
   onOpenBriefing: (assignmentId: number) => void;
-  /** Start "New check-in". */
+  /** Start "New check-in" (today lives under Modules). */
   onNewCheckin: () => void;
 }
 
@@ -54,16 +60,57 @@ function nextCheckin(checkins: FeedCheckin[], today: string): FeedCheckin | null
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-const ClassHome: React.FC<ClassHomeProps> = ({ classId, className, onNavigate, onOpenCheckin, onOpenBriefing, onNewCheckin }) => {
+interface WorkspaceReviewSignals {
+  /** Count bucketed to "module publish review" (today: unit-package publish approvals). */
+  modules: number;
+  /** Count bucketed to Calendar (today: calendar-publish approvals). */
+  calendar: number;
+  /** Everything else, shown as Teaching Improvements' own pending badge. */
+  teachingImprovements: number;
+  total: number;
+}
+
+/**
+ * PLACEHOLDER data source — see the file-level TODO. Buckets today's single, flat
+ * GET /agents/approvals list by `action_name` so Modules / Calendar / Teaching Improvements each
+ * get a plausible count to show, without a real per-workspace endpoint existing yet.
+ */
+function useWorkspaceReviewSignals(classId: number): Loaded<WorkspaceReviewSignals> {
+  const [signals, setSignals] = useState<Loaded<WorkspaceReviewSignals>>(undefined);
+  useEffect(() => {
+    let live = true;
+    setSignals(undefined);
+    listApprovals(classId, 'pending')
+      .then(({ approvals }) => {
+        if (!live) return;
+        let modules = 0;
+        let calendar = 0;
+        let teachingImprovements = 0;
+        for (const a of approvals) {
+          // Same rule as the nav badges (Layout.tsx useNavBadges): Teaching Improvements' review
+          // queue lists everything pending; Modules and Calendar count their own kinds.
+          if (a.action_name === 'publish_unit_package' || a.action_name === 'publish_activity') modules += 1;
+          else if (a.action_name === 'publish_calendar') calendar += 1;
+        }
+        teachingImprovements = approvals.length;
+        setSignals({ modules, calendar, teachingImprovements, total: approvals.length });
+      })
+      .catch(() => { if (live) setSignals(null); });
+    return () => { live = false; };
+  }, [classId]);
+  return signals;
+}
+
+const TeacherHome: React.FC<TeacherHomeProps> = ({ classId, className, onNavigate, onOpenCheckin, onOpenBriefing, onNewCheckin }) => {
   const [feed, setFeed] = useState<Loaded<SchedulerFeed>>(undefined);
   const [overview, setOverview] = useState<Loaded<ClassCheckinOverview>>(undefined);
-  const [pending, setPending] = useState<Loaded<number>>(undefined);
   const [files, setFiles] = useState<Loaded<LibraryFile[]>>(undefined);
+  const review = useWorkspaceReviewSignals(classId);
 
   useEffect(() => {
     const controller = new AbortController();
     const live = () => !controller.signal.aborted;
-    setFeed(undefined); setOverview(undefined); setPending(undefined); setFiles(undefined);
+    setFeed(undefined); setOverview(undefined); setFiles(undefined);
     const start = isoDay(new Date());
     const end = isoDay(new Date(Date.now() + HORIZON_DAYS * DAY_MS));
     getSchedulerFeed(classId, start, end, controller.signal)
@@ -72,9 +119,6 @@ const ClassHome: React.FC<ClassHomeProps> = ({ classId, className, onNavigate, o
     getCheckinOverview(classId, controller.signal)
       .then((o) => { if (live()) setOverview(o); })
       .catch(() => { if (live()) setOverview(null); });
-    countPendingApprovals(classId)
-      .then((n) => { if (live()) setPending(n); })
-      .catch(() => { if (live()) setPending(null); });
     listFiles(classId)
       .then((r) => { if (live()) setFiles(r.files); })
       .catch(() => { if (live()) setFiles(null); });
@@ -91,9 +135,6 @@ const ClassHome: React.FC<ClassHomeProps> = ({ classId, className, onNavigate, o
   const filedCount = files ? files.filter((f) => f.status === 'filed').length : null;
   const reviewCount = files ? files.filter((f) => f.status === 'needs_review').length : null;
   const dueSoon = (overview?.checkins ?? []).filter((c) => c.status === 'due_soon');
-  const checkinCount = overview ? overview.checkins.length : null;
-  const liveCount = overview ? overview.checkins.filter((c) => c.status !== 'closed').length : null;
-  const draftCount = overview ? overview.drafts.length : feed ? feed.drafts.length : null;
 
   const loading = feed === undefined || overview === undefined || files === undefined;
   // A new class: nothing filed, no check-ins, no drafts (and we actually heard back from the services).
@@ -101,42 +142,50 @@ const ClassHome: React.FC<ClassHomeProps> = ({ classId, className, onNavigate, o
     && (overview === null || (overview.checkins.length === 0 && overview.drafts.length === 0))
     && (feed === null || (feed.checkins.length === 0 && feed.drafts.length === 0));
 
-  // ---- Your assistants: one card per tab, with a live status where we have one ---------------
+  // ---- Your workspaces: one card per nav item (besides Home), with a live status where we have one ----
+  const libraryTab = AGENT_TABS.find((t) => t.view === 'AGENT_LIBRARY');
+  const calendarTab = AGENT_TABS.find((t) => t.view === 'AGENT_SCHEDULER');
   const nextDue = next?.due_date ?? null;
-  const status: Record<string, string | null> = {
-    AGENT_LIBRARY: files ? `${plural(filedCount ?? 0, 'file')} filed · ${reviewCount ?? 0} to review` : null,
-    AGENT_SCHEDULER: feed
-      ? nextDue ? `Next due ${formatDue(nextDue)}` : feed.events.length ? `${plural(feed.events.length, 'date')} coming up` : 'Nothing dated yet'
-      : null,
-    CHECKINS: overview
-      ? `${liveCount ?? 0} open · ${plural(checkinCount ?? 0, 'check-in')} in all${draftCount ? ` · ${draftCount} draft${draftCount === 1 ? '' : 's'}` : ''}`
-      : null,
-    AGENT_INSIGHTS: next ? `Briefing for ${next.title}` : overview && overview.checkins.length ? 'Briefings for every check-in' : null,
-    AGENT_MATERIALS: null,
-    AGENT_APPROVALS: pending == null ? null : pending ? `${pending} waiting` : 'Nothing waiting',
-  };
-  const tabInfo = (view: string) => AGENT_TABS.find((t) => t.view === view);
-  const assistants: Array<{ view: ViewState; label: string; icon: LucideIcon; blurb: string }> = [];
-  for (const view of ['AGENT_LIBRARY', 'AGENT_SCHEDULER']) {
-    const t = tabInfo(view);
-    if (t) assistants.push({ view: t.view, label: t.label, icon: t.icon, blurb: t.blurb });
-  }
-  assistants.push({
-    view: 'CHECKINS', label: 'Check-ins', icon: ClipboardCheck,
-    blurb: 'Turns a unit into practice games and a short check-in, with a tutor that helps students along.',
-  });
-  for (const t of AGENT_TABS) {
-    if (t.view !== 'AGENT_LIBRARY' && t.view !== 'AGENT_SCHEDULER') assistants.push({ view: t.view, label: t.label, icon: t.icon, blurb: t.blurb });
-  }
+  const workspaces: Array<{ view: ViewState; label: string; icon: LucideIcon; blurb: string; status: string | null }> = [
+    {
+      view: 'AGENT_CLASS', label: 'Class', icon: Users,
+      blurb: 'Your roster, grades and class-wide metrics in one place.',
+      status: null,
+    },
+    {
+      view: 'AGENT_MODULES', label: 'Modules', icon: LayoutGrid,
+      blurb: 'Turns a unit into practice games and a check-in, with your review before it reaches students.',
+      status: review === undefined ? null : review === null ? null : review.modules ? `${plural(review.modules, 'module')} waiting for review` : 'Nothing waiting',
+    },
+    {
+      view: 'AGENT_TEACHING_IMPROVEMENTS', label: 'Teaching Improvements', icon: TrendingUp,
+      blurb: 'Finds what students got wrong and suggests updates to your materials.',
+      status: review === undefined ? null : review === null ? null : review.teachingImprovements ? `${plural(review.teachingImprovements, 'item')} waiting` : 'Nothing waiting',
+    },
+    {
+      view: 'AGENT_LIBRARY', label: libraryTab?.label ?? 'Library', icon: libraryTab?.icon ?? FolderOpen,
+      blurb: libraryTab?.blurb ?? 'Files your handouts, notes and tests by unit.',
+      status: files ? `${plural(filedCount ?? 0, 'file')} filed · ${reviewCount ?? 0} to review` : null,
+    },
+    {
+      view: 'AGENT_SCHEDULER', label: calendarTab?.label ?? 'Calendar', icon: calendarTab?.icon ?? CalendarDays,
+      blurb: calendarTab?.blurb ?? 'Builds the class calendar from your files.',
+      status: feed
+        ? nextDue ? `Next due ${formatDue(nextDue)}` : feed.events.length ? `${plural(feed.events.length, 'date')} coming up` : 'Nothing dated yet'
+        : null,
+    },
+  ];
 
   // ---- Needs you ------------------------------------------------------------------------------
   const needs: Array<{ key: string; icon: LucideIcon; text: string; view: ViewState; tone: 'red' | 'amber' }> = [];
-  if (pending) needs.push({ key: 'approvals', icon: Inbox, text: `${plural(pending, 'approval')} waiting for your OK`, view: 'AGENT_APPROVALS', tone: 'red' });
+  if (review?.modules) needs.push({ key: 'modules', icon: Inbox, text: `${plural(review.modules, 'module')} waiting for your OK`, view: 'AGENT_MODULES', tone: 'red' });
+  if (review?.calendar) needs.push({ key: 'calendar-approvals', icon: Inbox, text: `${plural(review.calendar, 'calendar change')} waiting for your OK`, view: 'AGENT_SCHEDULER', tone: 'red' });
+  if (review?.teachingImprovements) needs.push({ key: 'teaching-improvements', icon: Inbox, text: `${plural(review.teachingImprovements, 'item')} waiting in Teaching Improvements`, view: 'AGENT_TEACHING_IMPROVEMENTS', tone: 'amber' });
   if (reviewCount) needs.push({ key: 'files', icon: FileWarning, text: `${plural(reviewCount, 'Library file')} to review`, view: 'AGENT_LIBRARY', tone: 'amber' });
   for (const c of dueSoon) {
-    needs.push({ key: `due-${c.assignment_id}`, icon: Hourglass, text: `${c.title} is due ${formatDue(c.due_date)}`, view: 'CHECKINS', tone: 'amber' });
+    needs.push({ key: `due-${c.assignment_id}`, icon: Hourglass, text: `${c.title} is due ${formatDue(c.due_date)}`, view: 'AGENT_MODULES', tone: 'amber' });
   }
-  const needsUnknown = pending === undefined || files === undefined || overview === undefined;
+  const needsUnknown = review === undefined || files === undefined || overview === undefined;
 
   return (
     <div className="space-y-8 animate-fadeIn">
@@ -150,8 +199,8 @@ const ClassHome: React.FC<ClassHomeProps> = ({ classId, className, onNavigate, o
           <FolderOpen className="w-10 h-10 mx-auto text-[#ba3638]" aria-hidden="true" />
           <h3 className="mt-3 text-xl font-bold text-gray-900">Start by filing your syllabus in the Library</h3>
           <p className="mt-1 text-sm text-gray-600 max-w-md mx-auto">
-            Your assistants work from your files: the Library sorts them by unit, the Calendar picks up the dates,
-            and Check-ins builds practice from each unit.
+            Your workspaces work from your files: the Library sorts them by unit, the Calendar picks up the dates,
+            and Modules builds practice from each unit.
           </p>
           <button type="button" onClick={() => onNavigate('AGENT_LIBRARY')} className={`${btn} mt-4 bg-[#ba3638] text-white hover:opacity-90`}>
             <FolderOpen className="w-4 h-4" aria-hidden="true" /> Open the Library
@@ -182,7 +231,7 @@ const ClassHome: React.FC<ClassHomeProps> = ({ classId, className, onNavigate, o
                     Open <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </button>
                   <button type="button" onClick={() => onOpenBriefing(next.assignment_id)} className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
-                    <Lightbulb className="w-4 h-4" aria-hidden="true" /> Briefing
+                    <TrendingUp className="w-4 h-4" aria-hidden="true" /> Briefing
                   </button>
                   <button type="button" onClick={() => onNavigate('AGENT_SCHEDULER')} className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
                     <CalendarDays className="w-4 h-4" aria-hidden="true" /> Calendar
@@ -204,8 +253,8 @@ const ClassHome: React.FC<ClassHomeProps> = ({ classId, className, onNavigate, o
                 ) : null}
                 <div className="flex flex-wrap gap-2">
                   {feed && nextDraft ? (
-                    <button type="button" onClick={() => onNavigate('AGENT_APPROVALS')} className={`${btn} bg-gray-900 text-white hover:bg-gray-800`}>
-                      <Inbox className="w-4 h-4" aria-hidden="true" /> Review in Approvals
+                    <button type="button" onClick={() => onNavigate('AGENT_MODULES')} className={`${btn} bg-gray-900 text-white hover:bg-gray-800`}>
+                      <Inbox className="w-4 h-4" aria-hidden="true" /> Review in Modules
                     </button>
                   ) : (
                     <button type="button" onClick={onNewCheckin} className={`${btn} bg-[#ba3638] text-white hover:opacity-90`}>
@@ -255,18 +304,17 @@ const ClassHome: React.FC<ClassHomeProps> = ({ classId, className, onNavigate, o
         </div>
       )}
 
-      {/* Your assistants */}
-      <section aria-labelledby="home-assistants" className="space-y-3">
-        <h3 id="home-assistants" className="text-lg font-semibold text-gray-900">Your assistants</h3>
+      {/* Your workspaces */}
+      <section aria-labelledby="home-workspaces" className="space-y-3">
+        <h3 id="home-workspaces" className="text-lg font-semibold text-gray-900">Your workspaces</h3>
         <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {assistants.map((a) => {
-            const Icon = a.icon;
-            const line = status[a.view];
+          {workspaces.map((w) => {
+            const Icon = w.icon;
             return (
-              <li key={a.view}>
+              <li key={w.view}>
                 <button
                   type="button"
-                  onClick={() => onNavigate(a.view)}
+                  onClick={() => onNavigate(w.view)}
                   className={`group w-full h-full ${card} p-4 text-left hover:shadow-md transition-shadow flex gap-3 ${focusRing}`}
                 >
                   <span className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-[#ba3638]/10 text-[#ba3638] group-hover:bg-[#ba3638] group-hover:text-white transition-colors">
@@ -274,11 +322,11 @@ const ClassHome: React.FC<ClassHomeProps> = ({ classId, className, onNavigate, o
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-gray-900 group-hover:text-[#ba3638]">{a.label}</span>
+                      <span className="font-semibold text-gray-900 group-hover:text-[#ba3638]">{w.label}</span>
                       <ArrowRight className="w-4 h-4 text-gray-300 group-hover:text-[#ba3638] shrink-0" aria-hidden="true" />
                     </span>
-                    <span className="block text-sm text-gray-600 mt-0.5">{a.blurb}</span>
-                    {line && <span className="block text-xs font-medium text-gray-800 mt-2">{line}</span>}
+                    <span className="block text-sm text-gray-600 mt-0.5">{w.blurb}</span>
+                    {w.status && <span className="block text-xs font-medium text-gray-800 mt-2">{w.status}</span>}
                   </span>
                 </button>
               </li>
@@ -290,4 +338,4 @@ const ClassHome: React.FC<ClassHomeProps> = ({ classId, className, onNavigate, o
   );
 };
 
-export default ClassHome;
+export default TeacherHome;

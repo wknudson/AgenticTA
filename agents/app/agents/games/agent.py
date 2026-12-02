@@ -92,6 +92,7 @@ class GamesState(TypedDict, total=False):
     published: bool
     # unit package
     unit: str
+    file_ids: list[int]
     settings: dict[str, Any]
     use_models: bool
     draft: dict[str, Any]
@@ -105,7 +106,11 @@ class GamesState(TypedDict, total=False):
 
 
 def route_start(state: GamesState) -> str:
-    return "unit_sources" if state.get("unit") else "retrieve"
+    # An already-saved draft (empty-draft / "create it myself") skips generation entirely and
+    # goes straight to the one approval, same node a generated package reaches after save_package.
+    if state.get("package_id"):
+        return "request_package_publish"
+    return "unit_sources" if (state.get("unit") or state.get("file_ids")) else "retrieve"
 
 
 # ================================================================ unit package
@@ -115,9 +120,25 @@ def _sources(state: GamesState) -> list[Source]:
 
 @traceable(name="games.unit_sources")
 def unit_sources(state: GamesState) -> GamesState:
-    sources, _ = pkg.unit_sources(state["class_id"], state["unit"])
+    """Source material for the draft: the whole unit, specific Library files the teacher picked
+    (file_ids), or both together (combined, de-duplicated by file) -- same lookup as
+    POST /unit-package's own pre-flight check."""
+    sources, seen, skipped = [], set(), []
+    if state.get("unit"):
+        unit_srcs, _waiting = pkg.unit_sources(state["class_id"], state["unit"])
+        for s in unit_srcs:
+            if s.file_id not in seen:
+                sources.append(s)
+                seen.add(s.file_id)
+    if state.get("file_ids"):
+        file_srcs, skipped = pkg.file_sources(state["class_id"], state["file_ids"])
+        for s in file_srcs:
+            if s.file_id not in seen:
+                sources.append(s)
+                seen.add(s.file_id)
+    notes = [f"{len(skipped)} selected file(s) had no filed text and were skipped."] if skipped else []
     use_models = not state.get("offline") and ai.models_ready()
-    return {"sources": [asdict(s) for s in sources], "attempts": 0, "use_models": use_models, "notes": [],
+    return {"sources": [asdict(s) for s in sources], "attempts": 0, "use_models": use_models, "notes": notes,
             "draft": {"flashcards": [], "fill_in": [], "questions": []}, "rejected": [], "review": []}
 
 
@@ -390,7 +411,7 @@ def build_agent(**_: Any):
     g.add_node("save_draft", save_draft)
     g.add_node("request_publish", request_publish)
 
-    g.add_conditional_edges(START, route_start, ["unit_sources", "retrieve"])
+    g.add_conditional_edges(START, route_start, ["unit_sources", "retrieve", "request_package_publish"])
     g.add_edge("unit_sources", "draft_package")
     g.add_edge("draft_package", "review_package")
     g.add_conditional_edges("review_package", after_package_review, ["draft_package", "save_package"])

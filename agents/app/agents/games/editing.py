@@ -102,8 +102,11 @@ def _activities(conn: sqlite3.Connection, package_id: int) -> list[dict[str, Any
             for r in rows]
 
 
-def _material(class_id: int, unit: str) -> str:
-    return pkg.material_text(pkg.unit_sources(class_id, unit)[0])
+def _material(class_id: int, unit: str, settings: dict[str, Any] | None = None) -> str:
+    """Specific Library files (settings['source_file_ids']) when the draft was built that way,
+    else the whole unit -- same lookup package.resolve_sources uses elsewhere."""
+    sources, _ = pkg.resolve_sources(class_id, settings or {}, unit)
+    return pkg.material_text(sources)
 
 
 # ---------------------------------------------------------------- hard rules
@@ -226,10 +229,28 @@ def clean_items(kind: str, raw: list[dict[str, Any]], existing: list[dict[str, A
     return out, problems
 
 
-def clean_settings(current: dict[str, Any], edits: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def clean_settings(current: dict[str, Any], edits: dict[str, Any], class_id: int | None = None) -> tuple[dict[str, Any], list[str]]:
     """Title, dates, tutor mode and the mastery bar. Moving the lesson without a due date moves
-    the due date to its default (the evening before, like POST /unit-package)."""
+    the due date to its default (the evening before, like POST /unit-package).
+
+    `source_file_ids` (the Modules workspace's "Source materials" tab, for a blank/file-picked
+    draft) changes which Library files the draft is built from -- not part of the original
+    unit-package contract, added so a "Create it myself" blank draft (no source material yet) can
+    have files added to it after creation. Requires class_id so the file ids can be checked."""
     s, p = dict(current), []
+    if "source_file_ids" in edits:
+        raw = edits["source_file_ids"]
+        if not isinstance(raw, list) or not all(isinstance(v, int) and not isinstance(v, bool) for v in raw):
+            p.append("Settings: source_file_ids must be a list of Library file ids.")
+        elif class_id is None:
+            p.append("Settings: can't change source files here.")
+        else:
+            ids = sorted(set(raw))
+            if ids:
+                _, skipped = pkg.file_sources(class_id, ids)
+                if skipped:
+                    p.append(f"Settings: file(s) {', '.join(str(i) for i in skipped)} aren't in this class's Library.")
+            s["source_file_ids"] = ids
     if "title" in edits:
         t = _text(edits["title"])
         if not t:
@@ -258,6 +279,18 @@ def clean_settings(current: dict[str, Any], edits: dict[str, Any]) -> tuple[dict
             p.append("Settings: the mastery threshold must be between 1% and 100%.")
         else:
             s["mastery_threshold"] = float(v)
+    if "learning_goal" in edits:
+        t = _text(edits["learning_goal"])
+        if len(t) > 2000:
+            p.append("Settings: the learning goal is too long (max 2000 characters).")
+        else:
+            s["learning_goal"] = t
+    if "tutor_instructions" in edits:
+        t = _text(edits["tutor_instructions"])
+        if len(t) > 4000:
+            p.append("Settings: the tutor instructions are too long (max 4000 characters).")
+        else:
+            s["tutor_instructions"] = t
     if {"lesson_date", "due_date", "due_day"} & set(edits):
         try:
             lesson = date.fromisoformat(_text(edits.get("lesson_date")) or s["lesson_date"])
@@ -355,7 +388,7 @@ def apply_edits(package_id: int, *, questions: list[dict[str, Any]] | None = Non
     if current is None:
         raise NotFound("Unit package not found")
     _require_draft(current["status"])
-    material = _material(current["class_id"], current["unit"])
+    material = _material(current["class_id"], current["unit"], current["settings"])
     with connect() as conn:
         # Under the write lock, so an approval can't publish halfway through an edit.
         conn.execute("BEGIN IMMEDIATE")
@@ -382,12 +415,17 @@ def apply_edits(package_id: int, *, questions: list[dict[str, Any]] | None = Non
             items, p = clean_items(act["kind"], list(edit.get("items") or []), act["items"])
             new_items[aid] = items
             problems += p
-        total = sum(len(new_items.get(a["activity_id"], a["items"])) for a in acts)
-        if total < MIN_CARDS:
-            problems.append(f"Keep at least {MIN_CARDS} practice cards across the games (this leaves {total}).")
+        # Only enforce the floor when this edit actually touches card content: a blank "Create it
+        # myself" draft (new_empty_package) legitimately starts at 0 cards across all three games,
+        # and a settings-only edit (e.g. attaching source files before any cards exist) or a
+        # questions-only edit shouldn't be blocked by a count it isn't changing.
+        if activities is not None:
+            total = sum(len(new_items.get(a["activity_id"], a["items"])) for a in acts)
+            if total < MIN_CARDS:
+                problems.append(f"Keep at least {MIN_CARDS} practice cards across the games (this leaves {total}).")
         new_s = None
         if settings:
-            new_s, p = clean_settings(json.loads(row["settings_json"]), settings)
+            new_s, p = clean_settings(json.loads(row["settings_json"]), settings, class_id=current["class_id"])
             problems += p
         if problems:
             raise EditError(problems)
@@ -501,19 +539,20 @@ def regenerate(package_id: int, *, kind: str, index: int | None = None, activity
     else:
         raise EditError(["kind must be \"question\" or \"item\"."])
 
-    sources, _ = pkg.unit_sources(p["class_id"], p["unit"])
+    sources, _ = pkg.resolve_sources(p["class_id"], p["settings"], p["unit"])
+    label = p["unit"] or p["settings"].get("title") or "this module"  # "" for a file-picked / empty-draft module
     history = (p.get("review") or {}).get("replaced") or {}
     taken = _taken(bucket, p, act) | set(history.get(bucket, []))
     use_offline = bool(p["settings"].get("offline")) if offline is None else offline
     new, generated_by, note = None, "offline", None
     if not use_offline and sources and ai.models_ready():
         try:
-            new = _model_candidate(sources, p["unit"], bucket, old, act, taken)
+            new = _model_candidate(sources, label, bucket, old, act, taken)
             generated_by = ai.generator_name()
         except Exception as exc:  # outage, quota, unusable output: the no-AI path instead
             note = f"AI regeneration failed ({type(exc).__name__}); used the no-AI generator instead."
     if new is None:
-        new = _offline_candidate(sources, bucket, taken, p["unit"])
+        new = _offline_candidate(sources, bucket, taken, label)
     if act is not None:
         new = {"item_id": old["item_id"], **new}
     material = pkg.material_text(sources)

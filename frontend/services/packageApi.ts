@@ -41,6 +41,11 @@ export interface PackageSettingsEdit {
   tutor_mode?: TutorMode;
   tutor_reveal_after?: number;
   mastery_threshold?: number;    // 0-1
+  /** Module concept (the Modules workspace): wired into assignments.ai_params on publish. */
+  learning_goal?: string;
+  tutor_instructions?: string;
+  /** Which Library files this draft is built from (editing.py's clean_settings). */
+  source_file_ids?: number[];
 }
 
 /** PATCH body: full question list and/or full item lists per game (item_id kept = same card). */

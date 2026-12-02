@@ -1,16 +1,27 @@
 """Materials-update API.  Owner: Logan.
 
     POST /agents/materials/run               {class_id, instruction, mode?, wait?} -> {thread_id} (runs in the background)
+                                              This is the standalone, free-text entry point: "push Unit 3 back a
+                                              week and add a section on enzymes" works with no insight_id at all
+                                              (instruction is the only required field besides class_id). The
+                                              misconceptions agent's /insights/{id}/draft route is just a second,
+                                              pre-filled caller of the same runner -- it is not a separate code path.
     POST /agents/materials/demo?class_id=     offline run (no keys): moves the Unit 3 quiz a week, pauses for approval
     GET  /agents/materials/runs?class_id=     recent instructions
-    GET  /agents/materials/runs/{thread_id}?class_id=   plan (todos), steps, revisions with side-by-side diffs, assignment changes, usage
+    GET  /agents/materials/runs/{thread_id}?class_id=   steps, revisions with side-by-side diffs, assignment changes, usage
     GET  /agents/materials/revisions/{file_id}/docx     the new version as .docx (file_id = the draft's library file)
+    GET  /agents/materials/revisions/{revision_id}/diff a single revision's structured diff (revision_id = material_revisions.revision_id,
+                                              NOT a file id), for a frontend diff view that doesn't want the whole run
     POST /agents/materials/revisions/{file_id}/revert   teacher undo: put the previous version back
 
-Every route names its class (class_id, or a file_id the shared auth check resolves), because
-app/shared/auth.py only lets a teacher act in classes they own.
+Every route names its class (class_id, or a file_id/revision_id the shared auth check resolves),
+because app/shared/auth.py only lets a teacher act in classes they own.
 Approve / reject goes through the shared Approvals API (/agents/approvals/{id}/decide), so the
-Approvals tab and this panel show the same rows.
+Approvals tab and this panel show the same rows. That approval is for PUBLICATION (apply_revision:
+makes a draft the current version, archives the one it replaces -- see tools.py, never an
+overwrite). It is a second, separate approval from the misconceptions agent's "approve for
+drafting" (new -> sent_to_materials), which only asks an agent to write a draft and never touches
+library_files.
 """
 from __future__ import annotations
 
@@ -32,7 +43,10 @@ from app.shared.hitl import checkpointer
 from app.shared.llm import model_spec
 from app.shared.settings import FILES_DIR
 
-from .agent import DEMO_INSTRUCTION, build_agent, demo_planner, demo_targets, record_run, runner
+from .agent import (ACTIVE_RUNS, DEMO_INSTRUCTION, build_agent, demo_planner, demo_targets, reconcile_interrupted,
+                    record_run, runner)
+from functools import lru_cache
+
 from .documents import full_text, side_by_side
 from .tools import DOCX_MIME, tool_json
 
@@ -69,6 +83,7 @@ def run(body: RunIn):
         except Exception:  # noqa: BLE001  already recorded by MaterialsRunner.run
             pass
 
+    ACTIVE_RUNS.add(thread_id)  # before the thread starts, so a poll never sees it as interrupted
     threading.Thread(target=background, name=thread_id, daemon=True).start()
     return {"thread_id": thread_id, "status": "running"}
 
@@ -93,7 +108,7 @@ def runs(class_id: int, limit: int = 20):
     with connect() as conn:
         rows = conn.execute("SELECT * FROM materials_runs WHERE class_id = ? ORDER BY created_at DESC LIMIT ?",
                             (class_id, limit)).fetchall()
-    return {"runs": [dict(r) for r in rows]}
+    return {"runs": [reconcile_interrupted(r) for r in rows]}
 
 
 def _clip(v: Any, n: int = 160) -> Any:
@@ -153,7 +168,7 @@ def _steps(messages: list[Any]) -> tuple[list[dict[str, Any]], dict[str, int]]:
                 status = "error"
             edited = res is not None and "human reviewer replaced" in str(res.content)
             steps.append({"kind": "tool", "id": tc["id"], "tool": tc["name"],
-                          "args": _clip({k: v for k, v in tc["args"].items() if k != "todos"}),
+                          "args": _clip(tc["args"]),
                           "status": status,
                           "result": None if res is None else (
                               str(res.content) if rejected else _result_line(tc["name"], res.content, edited))})
@@ -170,6 +185,21 @@ def _seconds(rows: list[Any]) -> float:
     return round(total, 2)
 
 
+@lru_cache(maxsize=256)
+def _diff(base_file_id: int, draft_file_id: int) -> dict[str, Any]:
+    """Drafts never change once saved, so their diff is computed once (the panel polls)."""
+    return side_by_side(full_text(base_file_id), full_text(draft_file_id))
+
+
+def _shown_status(rev: Any, approval: dict[str, Any] | None, run: dict[str, Any]) -> str:
+    """'not_applied': the teacher approved it but applying failed (e.g. the document changed since
+    the draft), so it must not look like it's still about to apply."""
+    if (rev["status"] == "draft" and approval and approval["status"] in ("approved", "edited")
+            and run["status"] in ("done", "error")):
+        return "not_applied"
+    return rev["status"]
+
+
 def run_detail(thread_id: str, class_id: int | None = None) -> dict[str, Any]:
     with connect() as conn:
         run_row = conn.execute("SELECT * FROM materials_runs WHERE thread_id = ?", (thread_id,)).fetchone()
@@ -177,12 +207,14 @@ def run_detail(thread_id: str, class_id: int | None = None) -> dict[str, Any]:
             raise HTTPException(404, "run not found")
         if class_id is not None and run_row["class_id"] != class_id:
             raise HTTPException(404, "run not found in this class")
-        revs = conn.execute("SELECT * FROM material_revisions WHERE thread_id = ? ORDER BY revision_id",
+        revs = conn.execute("SELECT * FROM material_revisions WHERE thread_id = ? AND status != 'superseded' "
+                            "ORDER BY revision_id",
                             (thread_id,)).fetchall()
         changes = conn.execute("SELECT * FROM material_assignment_changes WHERE thread_id = ? ORDER BY change_id",
                                (thread_id,)).fetchall()
         agent_rows = conn.execute("SELECT started_at, finished_at FROM agent_runs WHERE thread_id = ?",
                                   (thread_id,)).fetchall()
+    run_info = reconcile_interrupted(run_row)
     cp = checkpointer().get_tuple({"configurable": {"thread_id": thread_id}})
     values = cp.checkpoint.get("channel_values", {}) if cp else {}
     steps, planner_usage = _steps(values.get("messages") or [])
@@ -200,7 +232,7 @@ def run_detail(thread_id: str, class_id: int | None = None) -> dict[str, Any]:
             "revision_id": r["revision_id"], "draft_file_id": r["draft_file_id"], "base_file_id": r["base_file_id"],
             "title": draft.title or draft.original_name, "file_name": draft.original_name,
             "base_file_name": base.original_name, "unit": draft.unit, "doc_type": draft.doc_type,
-            "version": draft.version, "base_version": base.version, "status": r["status"],
+            "version": draft.version, "base_version": base.version, "status": _shown_status(r, appr, run_info),
             "summary": r["summary"], "instructions": r["instructions"],
             "date_changes": json.loads(r["date_changes"]), "edits": json.loads(r["edits_json"]),
             "failed": json.loads(r["failed_json"]), "warnings": json.loads(r["warnings_json"]),
@@ -208,7 +240,7 @@ def run_detail(thread_id: str, class_id: int | None = None) -> dict[str, Any]:
             "usage": {"input_tokens": r["input_tokens"], "output_tokens": r["output_tokens"], "latency_ms": r["latency_ms"]},
             "approval": None if appr is None else {"approval_id": appr["approval_id"], "status": appr["status"],
                                                    "allowed_decisions": appr["allowed_decisions"]},
-            "diff": side_by_side(full_text(r["base_file_id"]), full_text(r["draft_file_id"])),
+            "diff": _diff(r["base_file_id"], r["draft_file_id"]),
         })
 
     applied = {c["assignment_id"]: c for c in changes}
@@ -242,8 +274,7 @@ def run_detail(thread_id: str, class_id: int | None = None) -> dict[str, Any]:
             e = model_spec("materials", "editor")
             models["editor"] = f"{e['provider']}:{e['model']}"
     return {
-        **dict(run_row),
-        "todos": values.get("todos") or [],
+        **run_info,
         "steps": steps,
         "revisions": revisions,
         "assignment_changes": assignment_changes,
@@ -279,6 +310,28 @@ def download_docx(file_id: int):
     return FileResponse(FILES_DIR / rel, filename=f.original_name, media_type=DOCX_MIME)
 
 
+@router.get("/revisions/{revision_id}/diff")
+def revision_diff(revision_id: int):
+    """{revision_id} is material_revisions.revision_id (NOT a library file id -- base_file_id and
+    draft_file_id are already in the response for callers that need those). The storage already
+    exists as two file versions (base_file_id, draft_file_id, both rows in library_files); this
+    endpoint is purely computed -- the same cached line-level diff (_diff, difflib-based, via
+    documents.side_by_side) the run-detail panel embeds per revision, exposed standalone so a
+    frontend diff view can fetch just one revision's diff without pulling the whole run."""
+    with connect() as conn:
+        r = conn.execute("SELECT * FROM material_revisions WHERE revision_id = ?", (revision_id,)).fetchone()
+    if r is None:
+        raise HTTPException(404, "revision not found")
+    return {
+        "revision_id": r["revision_id"],
+        "class_id": r["class_id"],
+        "base_file_id": r["base_file_id"],
+        "draft_file_id": r["draft_file_id"],
+        "status": r["status"],
+        **_diff(r["base_file_id"], r["draft_file_id"]),
+    }
+
+
 @router.post("/revisions/{file_id}/revert")
 def revert(file_id: int):
     """Teacher action (not the agent): archive an applied revision and make the version it
@@ -290,7 +343,9 @@ def revert(file_id: int):
         if r["status"] != "applied" or d is None or d["status"] != "filed":
             raise HTTPException(409, "only the current, applied version can be reverted")
         conn.execute("UPDATE library_files SET status = 'archived' WHERE file_id = ?", (draft_file_id,))
-        conn.execute("UPDATE library_files SET status = 'filed' WHERE file_id = ?", (r["base_file_id"],))
+        # Back to where it was: unconfirmed labels (a review reason) go back to the Needs-review queue.
+        conn.execute("UPDATE library_files SET status = CASE WHEN review_reason IS NOT NULL THEN 'needs_review' "
+                     "ELSE 'filed' END WHERE file_id = ?", (r["base_file_id"],))
         conn.execute("UPDATE material_revisions SET status = 'reverted', decided_at = ? WHERE draft_file_id = ?",
                      (now_iso(), draft_file_id))
     return {"reverted": draft_file_id, "current": r["base_file_id"]}

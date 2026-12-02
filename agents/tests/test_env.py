@@ -52,7 +52,7 @@ def test_missing_key_names_the_agent_env_file(agent_env):
 def test_personal_model_and_project_overrides(agent_env):
     agent_env("materials", "MODEL_PLANNER=openai:gpt-6.2-sol\nLANGSMITH_PROJECT=materials-experiments\n")
     assert model_spec("materials", "planner") == {"provider": "openai", "model": "gpt-6.2-sol", "overridden": True}
-    assert model_spec("materials", "editor")["model"] == "gpt-6-luna"  # untouched role keeps config.yaml
+    assert model_spec("materials", "editor")["model"] == "qwen2.5:7b"  # untouched role keeps config.yaml
     assert project_name("materials") == "materials-experiments"
     assert project_name("games") == "agentic-ta-games"
 

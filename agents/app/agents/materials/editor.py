@@ -1,6 +1,6 @@
 """The worker: revises ONE document from the planner's instructions (hierarchical decomposition).
 
-    LLMEditor      the cheap 'editor' model from config.yaml (gpt-6-luna), structured output
+    LLMEditor      the 'editor' model from config.yaml (local ollama qwen2.5:7b), structured output
     OfflineEditor  no model: rewrites the planner's date_changes in place (offline demo, tests)
 
 Each call is its own LangSmith run named "editor: <document title>", nested under the

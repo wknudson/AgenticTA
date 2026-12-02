@@ -47,3 +47,6 @@ __pycache__/
 agents/evals/.cache/
 # Materials eval library (its own DB + generated .docx versions)
 agents/evals/.cache_materials/
+
+# Claude Code orchestration artifacts (worktrees, etc.) -- not project files
+.claude/

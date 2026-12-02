@@ -277,6 +277,35 @@ def test_model_tutor_output_guard_and_fallback(client):
     assert out.source == "offline_fallback" and "membrane" not in out.text.lower()
 
 
+def test_ai_params_module_shape_learning_goal_and_instructions(client):
+    """games/package.py (Module publish) writes assignments.ai_params as JSON
+    {"learning_goal"?, "instructions"?}; the tutor must read that shape as well as the older
+    plain-instructions-string shape (still covered above)."""
+    c = make_checkin(unit=NOTES_UNIT)
+    file_notes()
+    with connect() as conn:
+        q = get_question(conn, c.assignment_id, c.mc_ids[1])
+        st = ck.get_status(conn, ENROLLED[2], c.assignment_id, q.question_id)
+    both = {"class_id": BIO, "unit": NOTES_UNIT, "tutor_mode": "hints_only",
+            "ai_params": json.dumps({"learning_goal": "Explain how the cell membrane controls transport.",
+                                    "instructions": "Use sports analogies."})}
+    ctx = tutor_mod.TutorContext(assignment=both, question=q, status=st, reveal=False, message="what is it?")
+    prompt = tutor_mod.system_prompt(ctx)
+    assert "Explain how the cell membrane controls transport." in prompt
+    assert "Use sports analogies." in prompt
+    assert "Cell membrane" not in prompt.split("Options:")[0], "no answer in hints-only context"
+
+    goal_only = {**both, "ai_params": json.dumps({"learning_goal": "Explain the gate."})}
+    prompt2 = tutor_mod.system_prompt(tutor_mod.TutorContext(assignment=goal_only, question=q, status=st,
+                                                             reveal=False, message="hi"))
+    assert "Explain the gate." in prompt2 and "Use sports analogies." not in prompt2
+
+    empty = {**both, "ai_params": None}
+    prompt3 = tutor_mod.system_prompt(tutor_mod.TutorContext(assignment=empty, question=q, status=st,
+                                                             reveal=False, message="hi"))
+    assert "Learning goal" not in prompt3 and "teacher's instructions" not in prompt3
+
+
 def test_offline_tutor_quotes_the_notes_with_the_answer_blanked(client):
     file_notes()
     c = ready(client, unit=NOTES_UNIT)

@@ -3,12 +3,12 @@
     teacher instruction
           |
     PLANNER (claude-sonnet-5-5, create_agent)       decides WHAT changes: finds every affected
-      write_todos -> list_files / search_library      document and assignment, does date math
-      -> read_file -> shift_dates                     with a deterministic tool
+      list_files / search_library -> read_file        document and assignment, does date math
+      -> shift_dates                                  with a deterministic tool
           |
-          +-- draft_revision(file A) --> EDITOR (gpt-6-luna)  \\  one worker per document, run in
-          +-- draft_revision(file B) --> EDITOR (gpt-6-luna)   }  parallel; each returns find/replace
-          +-- draft_revision(file C) --> EDITOR (gpt-6-luna)  /   edits that code applies + checks
+          +-- draft_revision(file A) --> EDITOR (local qwen2.5:7b)  \\  one worker per document, run
+          +-- draft_revision(file B) --> EDITOR (local qwen2.5:7b)   }  in parallel; each returns
+          +-- draft_revision(file C) --> EDITOR (local qwen2.5:7b)  /   find/replace edits that code applies + checks
           |
     apply_revision x N + update_assignment x M   --> ONE approval group in the Approvals inbox
           |                                          (approve / reject each; nothing applies before)
@@ -21,10 +21,12 @@ Modes (same tools, same guardrails; used for the cost/latency comparison in Lang
 
 Middleware, outermost first:
     BlockedActionsMiddleware   shared hard blocks (grades, deletes, outbound messages)
-    TodoListMiddleware         write_todos: the plan is visible in the panel and in LangSmith
-    SummarizationMiddleware    long documents: older context is summarized by the cheap model
+    SummarizationMiddleware    "solo" mode only: it reads whole documents with no preview cap,
+                               so it's the only mode that can plausibly hit a large context.
+                               "workers" mode (the design) never needs it: read_file previews
+                               are capped (tools.py PREVIEW_CHARS), so it's left out there.
     ModelCallLimitMiddleware   planner can't loop forever
-    ToolCallLimitMiddleware    at most 15 editor jobs per run (cost cap)
+    ToolCallLimitMiddleware    at most 15 editor jobs per run (cost cap; one planner turn can start many)
     HumanInTheLoopMiddleware   apply_revision (approve/reject), update_assignment (approve/edit/reject)
 """
 from __future__ import annotations
@@ -38,7 +40,6 @@ from langchain.agents.middleware import (
     HumanInTheLoopMiddleware,
     ModelCallLimitMiddleware,
     SummarizationMiddleware,
-    TodoListMiddleware,
     ToolCallLimitMiddleware,
 )
 from langchain_core.callbacks import CallbackManagerForLLMRun
@@ -57,7 +58,6 @@ from .prompts import PLANNER_PROMPT_SOLO, PLANNER_PROMPT_WORKERS
 from .tools import Mode, make_tools, tool_json
 
 MAX_EDITOR_JOBS = 15
-
 
 # ---------------------------------------------------------------- approval descriptions (shown in the inbox)
 def _describe_revision(tool_call: dict[str, Any], *_: Any) -> str:
@@ -103,7 +103,6 @@ def build_agent(mode: Mode | None = None, planner: BaseChatModel | None = None,
     assert_safe_toolset(tools)
     middleware: list[Any] = [
         BlockedActionsMiddleware(),
-        TodoListMiddleware(),
         ModelCallLimitMiddleware(run_limit=30),
         ToolCallLimitMiddleware(tool_name="draft_revision", run_limit=MAX_EDITOR_JOBS),
         HumanInTheLoopMiddleware(interrupt_on={
@@ -113,10 +112,14 @@ def build_agent(mode: Mode | None = None, planner: BaseChatModel | None = None,
     ]
     if planner is None:
         planner = get_model("materials", "planner", timeout=180, max_retries=2)
-        # Long documents: once the conversation passes ~60k tokens, older turns are summarized
-        # by the cheap editor model so the expensive planner doesn't re-read them every call.
-        middleware.insert(2, SummarizationMiddleware(model=get_model("materials", "editor"),
-                                                     trigger=("tokens", 60_000), keep=("messages", 12)))
+        # Only "solo" mode can plausibly hit a large context: it reads whole documents with no
+        # preview limit (tools.py PREVIEW_CHARS applies only outside solo).  In "workers" mode
+        # (the actual design) read_file previews are capped at ~5000 chars and search/list
+        # results are capped too, so 60k tokens of conversation never realistically accumulates
+        # -- no test exercises it, and it was pure defensive weight on the production path.
+        if mode == "solo":
+            middleware.insert(1, SummarizationMiddleware(model=get_model("materials", "editor"),
+                                                         trigger=("tokens", 60_000), keep=("messages", 12)))
     graph = create_agent(
         model=planner,
         tools=tools,
@@ -145,6 +148,21 @@ def finish_run(thread_id: str, result: dict[str, Any] | None = None, error: str 
                      (status, (result or {}).get("output"), error, now_iso(), thread_id))
 
 
+# Runs executing in THIS process.  A materials_runs row still marked 'running' that isn't in here
+# was cut off (e.g. the dev server reloaded mid-run) and is reported as interrupted.
+ACTIVE_RUNS: set[str] = set()
+INTERRUPTED = "Interrupted: the agents service restarted while this instruction was running. Run it again."
+
+
+def reconcile_interrupted(row: Any) -> dict[str, Any]:
+    """A run row as the panel should see it; marks a cut-off run as an error (once, in the DB too)."""
+    d = dict(row)
+    if d["status"] == "running" and d["thread_id"] not in ACTIVE_RUNS:
+        finish_run(d["thread_id"], error=INTERRUPTED)
+        d.update(status="error", error=INTERRUPTED)
+    return d
+
+
 def run_mode(thread_id: str) -> Mode:
     with connect() as conn:
         r = conn.execute("SELECT mode FROM materials_runs WHERE thread_id = ?", (thread_id,)).fetchone()
@@ -168,16 +186,21 @@ class MaterialsRunner(HitlRunner):
     def run(self, graph_input: Any, *, class_id: int | None, thread_id: str | None = None,
             graph: Any = None, **build_kwargs: Any) -> dict[str, Any]:
         thread_id = thread_id or f"materials-{uuid.uuid4().hex[:12]}"
-        if class_id is not None:
-            record_run(thread_id, class_id, _instruction_of(graph_input),
-                       build_kwargs.get("mode") or ("offline" if graph is not None else "workers"))
+        ACTIVE_RUNS.add(thread_id)
         try:
-            result = super().run(graph_input, class_id=class_id, thread_id=thread_id, graph=graph, **build_kwargs)
-        except Exception as e:
-            finish_run(thread_id, error=f"{type(e).__name__}: {e}")
-            raise
-        finish_run(thread_id, result)
-        return result
+            if class_id is not None:
+                record_run(thread_id, class_id, _instruction_of(graph_input),
+                           build_kwargs.get("mode") or ("offline" if graph is not None else "workers"))
+            try:
+                result = super().run(graph_input, class_id=class_id, thread_id=thread_id, graph=graph,
+                                     **build_kwargs)
+            except Exception as e:
+                finish_run(thread_id, error=f"{type(e).__name__}: {e}")
+                raise
+            finish_run(thread_id, result)
+            return result
+        finally:
+            ACTIVE_RUNS.discard(thread_id)
 
     def resume(self, group_id: str, decisions: list[dict[str, Any]]) -> dict[str, Any]:
         with connect() as conn:
@@ -270,15 +293,6 @@ def demo_planner(file_ids: list[int], assignment_ids: list[int]) -> DemoPlanner:
         f = library.get_file(fid)
         names.append(f.original_name if f else f"file {fid}")
 
-    def plan(done: bool) -> list[dict[str, str]]:
-        return [{"content": "Find every document and assignment that mentions the Unit 3 quiz", "status": "completed"},
-                {"content": "Compute the new date (one week later)", "status": "completed"},
-                *({"content": f"Have an editor move the date in {n}", "status": "completed" if done else "in_progress"}
-                  for n in names),
-                *([{"content": "Move the Unit 3 Quiz assignment's due date", "status": "completed" if done else "pending"}]
-                  if assignment_ids else []),
-                {"content": "Ask the teacher to approve every change together", "status": "completed" if done else "pending"}]
-
     def request_approvals(messages: list[BaseMessage]) -> AIMessage:
         drafts = [r["draft_file_id"] for r in _tool_results(messages, "draft_revision") if "draft_file_id" in r]
         calls = [{"name": "apply_revision", "args": {"draft_file_id": d}, "id": f"apply{d}"} for d in drafts]
@@ -287,7 +301,6 @@ def demo_planner(file_ids: list[int], assignment_ids: list[int]) -> DemoPlanner:
         return AIMessage("Drafts look right; asking the teacher to approve them together.", tool_calls=calls)
 
     return DemoPlanner(steps=[
-        AIMessage("", tool_calls=[{"name": "write_todos", "args": {"todos": plan(False)}, "id": "t1"}]),
         AIMessage("", tool_calls=[{"name": "search_library", "args": {"query": "Unit 3 quiz"}, "id": "s1"},
                                   {"name": "list_assignments", "args": {}, "id": "s2"}]),
         AIMessage("", tool_calls=[{"name": "shift_dates", "args": {"dates": ["2026-11-12"], "days": 7}, "id": "d1"}]),
@@ -297,7 +310,6 @@ def demo_planner(file_ids: list[int], assignment_ids: list[int]) -> DemoPlanner:
                 "instructions": "Move the Unit 3 quiz from 2026-11-12 to 2026-11-19. Change nothing else."}}
             for fid in file_ids]),
         request_approvals,
-        AIMessage("", tool_calls=[{"name": "write_todos", "args": {"todos": plan(True)}, "id": "t2"}]),
         _demo_summary,
     ])
 

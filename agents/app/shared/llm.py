@@ -48,6 +48,10 @@ def get_model(agent: str, role: str = "main", *, script: Sequence[AIMessage] | N
         return ScriptedChatModel(responses=list(script))
     spec = model_spec(agent, role)
     provider, model = spec["provider"], spec["model"]
+    if provider == "anthropic":
+        # Current Claude models reject sampling parameters (400 "temperature is deprecated").
+        for name in ("temperature", "top_p", "top_k"):
+            kwargs.pop(name, None)
     env_var = PROVIDER_KEYS.get(provider)
     if env_var:
         key = provider_key(agent, provider)
@@ -59,6 +63,17 @@ def get_model(agent: str, role: str = "main", *, script: Sequence[AIMessage] | N
         kwargs.setdefault(_KEY_KWARG.get(provider, "api_key"), key)
     elif provider == "ollama":
         kwargs.setdefault("base_url", agent_setting(agent, "OLLAMA_BASE_URL", "http://localhost:11434"))
+        # Optional: send a bearer token with every request to OLLAMA_BASE_URL.
+        # Needed when the Ollama server is reached through an auth-gated proxy
+        # (e.g. a teammate off the homelab mesh using the Cloudflare Tunnel in
+        # SETUP.md). Unset by default -- zero behavior change for the common
+        # case of a local/mesh Ollama with no auth in front of it.
+        ollama_api_key = agent_setting(agent, "OLLAMA_API_KEY")
+        if ollama_api_key:
+            client_kwargs = kwargs.setdefault("client_kwargs", {})
+            client_kwargs.setdefault("headers", {}).setdefault(
+                "Authorization", f"Bearer {ollama_api_key}"
+            )
     return init_chat_model(model, model_provider=provider, **kwargs)
 
 

@@ -27,6 +27,13 @@ const STATUS_LABELS: Record<Approval['status'], string> = {
  * The teacher's Approvals inbox (Module 10: HITL approval dashboard).
  * Every consequential agent action lands here; nothing student-facing happens until
  * the teacher approves, edits or rejects it.  Shared by all agents.
+ *
+ * TODO(nav-consolidation/Teaching Improvements): this reads the same `approvals` table (via
+ * GET /approvals) that a cross-workspace "Review queue" would aggregate, so calendar approvals
+ * (publish_calendar) already show up there with no backend change. Calendar approvals should
+ * also stay handleable right here / inline in the Calendar workspace (see SchedulerPanel's
+ * "Open Approvals" / "Review in Approvals" links) -- don't remove that path when the Review
+ * queue lands. If the Review queue wants a deep link back per row, use a.class_id + a.agent.
  */
 const ApprovalsInbox: React.FC<{ classId: number }> = ({ classId }) => {
   const [items, setItems] = useState<Approval[]>([]);

@@ -11,7 +11,7 @@ from fastapi import APIRouter
 from langsmith import traceable
 
 from .llm import MissingApiKey, model_spec
-from .settings import agent_config, agent_env_path, has_provider_key, langsmith_enabled
+from .settings import agent_config, agent_env_path, has_provider_key, langsmith_enabled, ollama_problem
 from .tracing import agent_trace, project_name
 
 
@@ -58,6 +58,12 @@ def require_models(agent: str, *roles: str) -> None:
     """Raise MissingApiKey early (-> HTTP 503) if a role's provider has no key."""
     missing = [r for r in (roles or ("main",)) if not has_provider_key(agent, model_spec(agent, r)["provider"])]
     if missing:
+        local = [r for r in missing if model_spec(agent, r)["provider"] == "ollama"]
+        if local:
+            raise MissingApiKey(
+                f"{agent}: role(s) {local} use the team's shared model. {ollama_problem(agent)} "
+                f"Or set MODEL_<ROLE>=provider:model in agents/app/agents/{agent}/.env to use an API model."
+            )
         raise MissingApiKey(
             f"{agent}: no API key for role(s) {missing}. Add it to agents/app/agents/{agent}/.env "
             "(or the project .env), or use the offline demo."

@@ -16,11 +16,6 @@ export interface MaterialsRunSummary {
   updated_at: string | null;
 }
 
-export interface Todo {
-  content: string;
-  status: 'pending' | 'in_progress' | 'completed';
-}
-
 export type Step =
   | { kind: 'message'; text: string }
   | {
@@ -65,7 +60,8 @@ export interface Revision {
   doc_type: string | null;
   version: number;
   base_version: number;
-  status: 'draft' | 'applied' | 'rejected' | 'superseded' | 'reverted';
+  /** not_applied: approved, but applying failed (e.g. the document changed since this draft). */
+  status: 'draft' | 'applied' | 'rejected' | 'superseded' | 'reverted' | 'not_applied';
   summary: string | null;
   instructions: string;
   date_changes: Array<{ old: string; new: string }>;
@@ -99,7 +95,6 @@ export interface Usage {
 }
 
 export interface MaterialsRun extends MaterialsRunSummary {
-  todos: Todo[];
   steps: Step[];
   revisions: Revision[];
   assignment_changes: AssignmentChange[];
