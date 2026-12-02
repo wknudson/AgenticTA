@@ -1,16 +1,27 @@
 """Materials-update API.  Owner: Logan.
 
     POST /agents/materials/run               {class_id, instruction, mode?, wait?} -> {thread_id} (runs in the background)
+                                              This is the standalone, free-text entry point: "push Unit 3 back a
+                                              week and add a section on enzymes" works with no insight_id at all
+                                              (instruction is the only required field besides class_id). The
+                                              misconceptions agent's /insights/{id}/draft route is just a second,
+                                              pre-filled caller of the same runner -- it is not a separate code path.
     POST /agents/materials/demo?class_id=     offline run (no keys): moves the Unit 3 quiz a week, pauses for approval
     GET  /agents/materials/runs?class_id=     recent instructions
     GET  /agents/materials/runs/{thread_id}?class_id=   plan (todos), steps, revisions with side-by-side diffs, assignment changes, usage
     GET  /agents/materials/revisions/{file_id}/docx     the new version as .docx (file_id = the draft's library file)
+    GET  /agents/materials/revisions/{revision_id}/diff a single revision's structured diff (revision_id = material_revisions.revision_id,
+                                              NOT a file id), for a frontend diff view that doesn't want the whole run
     POST /agents/materials/revisions/{file_id}/revert   teacher undo: put the previous version back
 
-Every route names its class (class_id, or a file_id the shared auth check resolves), because
-app/shared/auth.py only lets a teacher act in classes they own.
+Every route names its class (class_id, or a file_id/revision_id the shared auth check resolves),
+because app/shared/auth.py only lets a teacher act in classes they own.
 Approve / reject goes through the shared Approvals API (/agents/approvals/{id}/decide), so the
-Approvals tab and this panel show the same rows.
+Approvals tab and this panel show the same rows. That approval is for PUBLICATION (apply_revision:
+makes a draft the current version, archives the one it replaces -- see tools.py, never an
+overwrite). It is a second, separate approval from the misconceptions agent's "approve for
+drafting" (new -> sent_to_materials), which only asks an agent to write a draft and never touches
+library_files.
 """
 from __future__ import annotations
 
@@ -298,6 +309,28 @@ def download_docx(file_id: int):
     if f is None or rel is None or not (FILES_DIR / rel).is_file():
         raise HTTPException(404, "file not found")
     return FileResponse(FILES_DIR / rel, filename=f.original_name, media_type=DOCX_MIME)
+
+
+@router.get("/revisions/{revision_id}/diff")
+def revision_diff(revision_id: int):
+    """{revision_id} is material_revisions.revision_id (NOT a library file id -- base_file_id and
+    draft_file_id are already in the response for callers that need those). The storage already
+    exists as two file versions (base_file_id, draft_file_id, both rows in library_files); this
+    endpoint is purely computed -- the same cached line-level diff (_diff, difflib-based, via
+    documents.side_by_side) the run-detail panel embeds per revision, exposed standalone so a
+    frontend diff view can fetch just one revision's diff without pulling the whole run."""
+    with connect() as conn:
+        r = conn.execute("SELECT * FROM material_revisions WHERE revision_id = ?", (revision_id,)).fetchone()
+    if r is None:
+        raise HTTPException(404, "revision not found")
+    return {
+        "revision_id": r["revision_id"],
+        "class_id": r["class_id"],
+        "base_file_id": r["base_file_id"],
+        "draft_file_id": r["draft_file_id"],
+        "status": r["status"],
+        **_diff(r["base_file_id"], r["draft_file_id"]),
+    }
 
 
 @router.post("/revisions/{file_id}/revert")

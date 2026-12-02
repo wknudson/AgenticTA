@@ -348,6 +348,11 @@ def _anchor(unit: str, events: list[dict[str, Any]], dated: list[dict[str, Any]]
 
 
 def checkin_suggestions(class_id: int) -> dict[str, Any]:
+    # TODO(nav-consolidation/Modules): suggestions are keyed on the Library `unit` string (grouped
+    # by free-text match via mentions_unit/_anchor below), not a specific module id. Pointing this
+    # at specific modules instead isn't a trivial rename: it needs a module identity to anchor on
+    # (e.g. a module_id on assignments/files) and `_anchor`/`mentions_unit` reworked to match by id
+    # rather than text. Leaving unit-based for now; revisit once Modules has a stable id to key on.
     today, now = _today(), datetime.now(timezone.utc)
     term = load_term(class_id)
     files = library.list_files(class_id)   # filed + needs review (no archived files or drafts)

@@ -33,9 +33,12 @@ STUDENT_FIELDS = {  # the contract's item shapes: everything else (source, revie
     "fill_in": ("item_id", "sentence", "answer", "alternates"),
 }
 KIND_TITLES = {"flashcards": "flashcards", "matching": "matching", "fill_in": "fill in the blank"}
+# UI copy for the module's tutor mode (Module product concept): the frontend can read this off
+# summary()/get_package() instead of hardcoding the mapping itself.
+TUTOR_MODE_LABELS = {"hints_only": "Guided hints", "answer_after_tries": "More direct support"}
 
 
-# ---------------------------------------------------------------- reading the unit
+# ---------------------------------------------------------------- reading source material
 def unit_sources(class_id: int, unit: str) -> tuple[list[Source], int]:
     """The unit's filed files that have text, plus how many more are waiting for review."""
     sources, waiting = [], 0
@@ -48,6 +51,44 @@ def unit_sources(class_id: int, unit: str) -> tuple[list[Source], int]:
         else:
             waiting += 1
     return sources, waiting
+
+
+def file_sources(class_id: int, file_ids: list[int]) -> tuple[list[Source], list[int]]:
+    """Specific Library files as source material (the file-picker path), instead of a whole
+    unit. Returns (sources with usable text, ids skipped: not found, another class, not filed,
+    or no extracted text)."""
+    sources: list[Source] = []
+    skipped: list[int] = []
+    seen: set[int] = set()
+    for fid in file_ids:
+        if fid in seen:
+            continue
+        seen.add(fid)
+        f = library.get_file(fid)
+        if f is None or f.class_id != class_id or f.status != "filed":
+            skipped.append(fid)
+            continue
+        text = library.get_file_text(fid).strip()
+        if not text:
+            skipped.append(fid)
+            continue
+        sources.append(Source(f.file_id, f.title or f.original_name, f.doc_type, text))
+    return sources, skipped
+
+
+def resolve_sources(class_id: int, settings: dict[str, Any], unit: str) -> tuple[list[Source], int]:
+    """Sources for an EXISTING package (editing.py, regenerate): specific Library files when the
+    draft was built that way (settings['source_file_ids']), else the whole unit -- same lookup
+    as before file-picking existed. An empty draft (no unit, no file_ids) has no source material
+    yet: NOT library.list_files(unit='') -- an empty unit there means "no filter", i.e. the
+    class's whole Library, which is never what we want here."""
+    file_ids = settings.get("source_file_ids") or []
+    if file_ids:
+        sources, skipped = file_sources(class_id, file_ids)
+        return sources, len(skipped)
+    if not unit:
+        return [], 0
+    return unit_sources(class_id, unit)
 
 
 def material_text(sources: list[Source]) -> str:
@@ -182,6 +223,7 @@ def save_draft_package(class_id: int, unit: str, settings: dict[str, Any], draft
                                 "Add more notes to this unit in the Library and try again.")
     games = {"flashcards": cards, "matching": matching_from_cards(cards), "fill_in": draft["fill_in"]}
     questions = sorted(draft["questions"], key=lambda q: q["kind"] != "choice")  # MC first, then explain
+    label = unit or settings.get("title") or "Practice"  # unit is "" for a file-picked draft with no unit tag
     with connect() as conn:
         package_id = conn.execute(
             "INSERT INTO unit_packages (class_id, unit, settings_json, questions_json, review_json, generated_by) "
@@ -196,8 +238,37 @@ def save_draft_package(class_id: int, unit: str, settings: dict[str, Any], draft
             activity_ids.append(conn.execute(
                 "INSERT INTO study_activities (class_id, unit, kind, title, items_json, review_json, attempts, "
                 "status, package_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?)",
-                (class_id, unit, kind, f"{unit} {KIND_TITLES[kind]}", json.dumps(items), json.dumps(notes),
+                (class_id, unit, kind, f"{label} {KIND_TITLES[kind]}", json.dumps(items), json.dumps(notes),
                  attempts, package_id)).lastrowid)
+    return package_id, activity_ids
+
+
+EMPTY_SETTINGS: dict[str, Any] = {
+    "lesson_date": "", "due_date": "", "due_day": "", "tutor_mode": "hints_only", "tutor_reveal_after": 2,
+    "mastery_threshold": 0.8, "mc_count": 0, "explain_count": 0, "card_count": 0, "offline": True,
+    "source_file_ids": [], "learning_goal": "", "tutor_instructions": "",
+}
+
+
+def new_empty_package(class_id: int, title: str) -> tuple[int, list[int]]:
+    """'Create it myself': a brand-new blank module, no AI call. One unit_packages row
+    (status='draft', empty settings/questions) plus one empty study_activities row per game kind,
+    so the teacher can fill cards into them with the existing PATCH /unit-package/{id} editor
+    exactly like a generated draft."""
+    settings = {**EMPTY_SETTINGS, "title": title}
+    review = {"generated_by": "manual", "attempts": 0, "verdicts": [], "notes": [], "dropped": []}
+    with connect() as conn:
+        package_id = conn.execute(
+            "INSERT INTO unit_packages (class_id, unit, settings_json, questions_json, review_json, generated_by) "
+            "VALUES (?, '', ?, '[]', ?, 'manual')",
+            (class_id, json.dumps(settings), json.dumps(review))).lastrowid
+        activity_ids = [
+            conn.execute(
+                "INSERT INTO study_activities (class_id, unit, kind, title, items_json, review_json, attempts, "
+                "status, package_id) VALUES (?, '', ?, ?, '[]', '[]', 0, 'draft', ?)",
+                (class_id, kind, f"{title} {KIND_TITLES[kind]}", package_id)).lastrowid
+            for kind in KINDS
+        ]
     return package_id, activity_ids
 
 
@@ -224,19 +295,26 @@ def get_package(package_id: int) -> dict[str, Any] | None:
 def summary(pkg: dict[str, Any]) -> dict[str, Any]:
     by_kind = {a["kind"]: len(a["items"]) for a in pkg["activities"]}
     qs = pkg["questions"]
+    tutor_mode = pkg["settings"].get("tutor_mode", "hints_only")
     return {"flashcards": by_kind.get("flashcards", 0), "matching": by_kind.get("matching", 0),
             "fill_in": by_kind.get("fill_in", 0), "mc": sum(q["kind"] == "choice" for q in qs),
-            "explain": sum(q["kind"] == "explain" for q in qs), "generated_by": pkg["generated_by"]}
+            "explain": sum(q["kind"] == "explain" for q in qs), "generated_by": pkg["generated_by"],
+            "tutor_mode_label": TUTOR_MODE_LABELS.get(tutor_mode, tutor_mode)}
 
 
 def approval_description(p: dict[str, Any]) -> str:
     """The Approvals inbox headline for publish_unit_package (refreshed when the teacher edits)."""
     s, n = p["settings"], summary(p)
-    built_by = "the no-AI generator" if n["generated_by"] == "offline" else f"{n['generated_by']}, checked by a reviewer"
-    return (f"Publish \"{s['title']}\" ({p['unit']}) to students? Games: {n['flashcards']} flashcards, "
+    gen = n["generated_by"]
+    built_by = ("the no-AI generator" if gen == "offline" else
+                "the teacher from scratch" if gen == "manual" else f"{gen}, checked by a reviewer")
+    unit_part = f" ({p['unit']})" if p["unit"] else ""
+    due = s.get("due_day") or (s.get("due_date") or "")[:10] or "no due date yet"
+    lesson = s.get("lesson_date") or "no lesson date yet"
+    return (f"Publish \"{s['title']}\"{unit_part} to students? Games: {n['flashcards']} flashcards, "
             f"{n['matching']} matching pairs, {n['fill_in']} fill-in sentences. Check-in: {n['mc']} multiple "
             f"choice + {n['explain']} explain-why questions, unlocked at {round(100 * s['mastery_threshold'])}% "
-            f"mastery. Due {s.get('due_day') or s['due_date'][:10]} for the {s['lesson_date']} lesson. Built by {built_by}.")
+            f"mastery. Due {due} for the {lesson} lesson. Built by {built_by}.")
 
 
 def student_items(kind: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -256,6 +334,23 @@ def student_items(kind: str, items: list[dict[str, Any]]) -> list[dict[str, Any]
 
 
 # ---------------------------------------------------------------- publish / reject
+def _ai_params(settings: dict[str, Any]) -> str | None:
+    """assignments.ai_params (TEXT) for the published check-in: JSON {"learning_goal"?,
+    "instructions"?}. tutor/tutor.py reads both this shape and the older plain-instructions-
+    string shape, so nothing that already set ai_params as free text breaks. None (column stays
+    NULL) when the teacher set neither field -- same as before this existed."""
+    goal = (settings.get("learning_goal") or "").strip()
+    instructions = (settings.get("tutor_instructions") or "").strip()
+    if not goal and not instructions:
+        return None
+    params: dict[str, str] = {}
+    if goal:
+        params["learning_goal"] = goal
+    if instructions:
+        params["instructions"] = instructions
+    return json.dumps(params)
+
+
 def _points(n: int) -> list[float]:
     """MAX_POINTS split over n questions in cents, so the parts add up exactly."""
     cents = MAX_POINTS * 100
@@ -288,9 +383,37 @@ def _calendar_problem(conn: sqlite3.Connection, class_id: int, day: date) -> str
     return None
 
 
+def publish_problems(settings: dict[str, Any], questions: list[dict[str, Any]], game_items: int) -> list[str]:
+    """What still stops a draft from being published (empty list = ready). Used by publish()
+    itself and by POST /unit-package/{id}/submit, so the two can never disagree."""
+    missing = []
+    if not questions and game_items == 0:
+        missing.append("Add at least one check-in question or game item.")
+    if not (settings.get("lesson_date") or "").strip():
+        missing.append("Set the lesson date.")
+    if not (settings.get("due_date") or "").strip():
+        missing.append("Set the due date.")
+    return missing
+
+
+def package_problems(p: dict[str, Any]) -> list[str]:
+    """publish_problems() for a get_package() dict."""
+    return publish_problems(p["settings"], p["questions"], sum(len(a["items"]) for a in p["activities"]))
+
+
+class NotReadyToPublish(ValueError):
+    """The package is missing content or dates; args[0] is a readable message, .missing the list."""
+
+    def __init__(self, missing: list[str]):
+        super().__init__("This module isn't ready to publish: " + " ".join(missing))
+        self.missing = missing
+
+
 def publish(package_id: int) -> dict[str, Any]:
     """Approved: the check-in assignment, its questions and options, the games and (when the due
-    date passes the scheduler's rules) the calendar event, all in one transaction."""
+    date passes the scheduler's rules) the calendar event, all in one transaction. Raises
+    NotReadyToPublish (a ValueError) for an empty or undated package; resumed from an approval,
+    that becomes ResumeFailed(still_waiting=True), so the approval goes back to pending."""
     with connect() as conn:
         # Take the write lock before checking the status, so two approvals at once (two tabs)
         # can't both see "draft" and publish two assignments.
@@ -303,15 +426,21 @@ def publish(package_id: int) -> dict[str, Any]:
                     "calendar_note": f"Package was already {pkg['status']}; nothing changed."}
         s = json.loads(pkg["settings_json"])
         questions = json.loads(pkg["questions_json"] or "[]")
+        game_items = sum(len(json.loads(r["items_json"] or "[]")) for r in conn.execute(
+            "SELECT items_json FROM study_activities WHERE package_id = ? AND status = 'draft'", (package_id,)))
+        missing = publish_problems(s, questions, game_items)
+        if missing:
+            raise NotReadyToPublish(missing)
         class_id, unit = pkg["class_id"], pkg["unit"]
+        label = unit or s.get("title") or "this module"  # unit is "" for a file-picked / empty-draft module
         types = sorted({"multiple_choice" if q["kind"] == "choice" else "short_answer" for q in questions})
         assignment_id = conn.execute(
             """INSERT INTO assignments (class_id, assignment_name, description, type, max_points, due_date,
-                   assignment_link, question_types, allowed_submissions, mode, unit, tutor_mode, tutor_reveal_after,
-                   mastery_threshold, lesson_date)
-               VALUES (?, ?, ?, 'Homework', ?, ?, ?, ?, 1, 'checkin', ?, ?, ?, ?, ?)""",
-            (class_id, s["title"], f"Practice games and a check-in for {unit}, before the {s['lesson_date']} lesson.",
-             MAX_POINTS, s["due_date"], secrets.token_hex(8), ",".join(types), unit, s["tutor_mode"],
+                   assignment_link, ai_params, question_types, allowed_submissions, mode, unit, tutor_mode,
+                   tutor_reveal_after, mastery_threshold, lesson_date)
+               VALUES (?, ?, ?, 'Homework', ?, ?, ?, ?, ?, 1, 'checkin', ?, ?, ?, ?, ?)""",
+            (class_id, s["title"], f"Practice games and a check-in for {label}, before the {s['lesson_date']} lesson.",
+             MAX_POINTS, s["due_date"], secrets.token_hex(8), _ai_params(s), ",".join(types), unit, s["tutor_mode"],
              s["tutor_reveal_after"], s["mastery_threshold"], s["lesson_date"])).lastrowid
         for order, (q, points) in enumerate(zip(questions, _points(max(1, len(questions)))), 1):
             if q["kind"] == "choice":

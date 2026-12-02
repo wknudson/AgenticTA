@@ -6,8 +6,6 @@ import ClassInfo from './components/ClassInfo';
 import AssignmentView from './components/AssignmentView';
 import StudentLogin from './components/StudentLogin';
 import StudentAssignmentPage from './components/StudentAssignmentPage';
-import TeacherGrades from './components/TeacherGrades';
-import TeacherMetrics from './components/TeacherMetrics';
 import AdminLogin from './components/AdminLogin';
 import AdminLayout from './components/AdminLayout';
 import AdminClassSelect from './components/AdminClassSelect';
@@ -19,7 +17,7 @@ import Contact from './components/Contact';
 import { findAgentTab } from './components/agents/registry';
 import UnitCheckinEditor from './components/checkin/UnitCheckinEditor';
 import CheckinRowList from './components/CheckinRowList';
-import ClassHome from './components/home/ClassHome';
+import TeacherHome from './components/home/TeacherHome';
 import { rememberBriefingCheckin } from './components/checkin/format';
 import { ViewState, UserSession, Assignment, ClassSummary, UserRole } from './types';
 import { Trash2 } from './components/Icons';
@@ -505,33 +503,38 @@ const App: React.FC = () => {
             onClassCreated={handleSelectClass}
           />
         );
-      case 'GRADES':
-        return selectedClass ? <TeacherGrades classId={selectedClass.class_id} teacherId={session.userId ?? 0} /> : null;
-      case 'METRICS':
-        return selectedClass ? (
-          <TeacherMetrics
-            classId={selectedClass.class_id}
-            onOpenCheckin={(assignmentId) => openBriefing(selectedClass.class_id, assignmentId)}
-          />
-        ) : null;
+      // GRADES / METRICS no longer have their own route: AGENT_CLASS (ClassWorkspace) renders
+      // TeacherGrades/TeacherMetrics itself, wholesale, in its "Performance" section.
       case 'CLASS_INFO':
+        // Not reached from TeacherNav any more (Class is one AGENT_CLASS tab now) — still used
+        // as a "Class settings" sub-page (rename/delete the class) linked from ClassWorkspace,
+        // since that editor wasn't rebuilt into the new workspace. See class/README.md point 4.
         return selectedClass ? (
-          <ClassInfo
-            classInfo={selectedClass}
-            teacherId={session.userId ?? 0}
-            teacherUsername={session.userName}
-            onClassUpdated={(updatedClass) => setSelectedClass(updatedClass)}
-            onClassDeleted={() => {
-              setSelectedClass(null);
-              setSelectedAssignment(null);
-              setClassAssignments([]);
-              setView('CLASS_SELECT');
-            }}
-          />
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={() => setView('AGENT_CLASS')}
+              className="text-sm font-medium text-gray-600 hover:text-black"
+            >
+              &larr; Back to Class
+            </button>
+            <ClassInfo
+              classInfo={selectedClass}
+              teacherId={session.userId ?? 0}
+              teacherUsername={session.userName}
+              onClassUpdated={(updatedClass) => setSelectedClass(updatedClass)}
+              onClassDeleted={() => {
+                setSelectedClass(null);
+                setSelectedAssignment(null);
+                setClassAssignments([]);
+                setView('CLASS_SELECT');
+              }}
+            />
+          </div>
         ) : null;
       case 'HOME':
         return selectedClass ? (
-          <ClassHome
+          <TeacherHome
             classId={selectedClass.class_id}
             className={selectedClass.class_name}
             onNavigate={setView}
@@ -589,6 +592,7 @@ const App: React.FC = () => {
               onOpenCheckin={(assignmentId) => openAssignmentPage(selectedClass.class_id, assignmentId)}
               onOpenBriefing={(assignmentId) => openBriefing(selectedClass.class_id, assignmentId)}
               onOpenApprovals={() => setView('AGENT_APPROVALS')}
+              onNavigateView={setView}
             />
           );
         }

@@ -10,6 +10,10 @@ CREATE TABLE IF NOT EXISTS term_calendar (
 );
 
 -- Events the agent proposes; students only see status = 'published'.
+-- TODO(nav-consolidation/Modules): the only link today is assignment_id (a check-in). If the
+-- Modules workspace wants calendar entries tied to a specific module (not just a check-in or
+-- free-text `source`), that likely needs its own nullable module_id FK here alongside
+-- assignment_id -- don't overload `source` for that.
 CREATE TABLE IF NOT EXISTS calendar_events (
     event_id      INTEGER PRIMARY KEY AUTOINCREMENT,
     class_id      INTEGER NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,

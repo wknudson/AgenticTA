@@ -8,9 +8,9 @@
 teacher instruction
    └─ PLANNER  claude-sonnet-5-5 (create_agent)     decides WHAT changes
         write_todos → list_files / search_library / read_file / list_assignments → shift_dates
-        ├─ draft_revision(file A) → EDITOR gpt-6-luna ┐  one worker per document, in parallel;
-        ├─ draft_revision(file B) → EDITOR gpt-6-luna ├─ each returns find/replace edits that
-        └─ draft_revision(file C) → EDITOR gpt-6-luna ┘  code applies and checks
+        ├─ draft_revision(file A) → EDITOR qwen2.5:7b (local) ┐  one worker per document, in parallel;
+        ├─ draft_revision(file B) → EDITOR qwen2.5:7b (local) ├─ each returns find/replace edits that
+        └─ draft_revision(file C) → EDITOR qwen2.5:7b (local) ┘  code applies and checks
         apply_revision × N + update_assignment × M  →  ONE approval group (Approvals tab / this panel)
    └─ final summary for the teacher
 ```
@@ -19,7 +19,7 @@ teacher instruction
 
 | Choice | Why |
 |---|---|
-| Planner on Sonnet, editors on gpt-6-luna | Planning across files needs judgment; applying "move this date" to one document doesn't. The planner only sees 5,000-character previews; editors see the full text. |
+| Planner on Sonnet, editors on local qwen2.5:7b | Planning across files needs judgment; applying "move this date" to one document doesn't -- it's one structured-output call per file, not a tool-calling loop, so a small local model is a good fit (and cuts the cost of up to 15 editor jobs/run). The planner only sees 5,000-character previews; editors see the full text. |
 | Editors return **find/replace edits**, not rewritten documents | Text the editor didn't touch stays byte-for-byte identical, diffs are small and readable, and an edit that doesn't match fails loudly instead of changing something else. A failed edit gets one self-correction round with the exact error. |
 | Date math is a tool (`shift_dates`) | Models don't do date arithmetic; code does. It also flags weekends and dates that already have an event. |
 | Deterministic guardrails after every edit | An edit that changes a point value is refused. A draft that would delete 40%+ of a document is refused. A leftover old date or a missing new date becomes a warning for the planner and the teacher. |
@@ -27,7 +27,7 @@ teacher instruction
 | New versions, never overwrites | Drafts are `library_files` rows with `status = 'draft'` (invisible to students and search). Applying archives the old version. The panel has **Revert**, and a draft of a version that's since been replaced is refused as stale. |
 | Teacher's `.docx` edited in place | When the original is a `.docx`, the same edits are applied to its paragraphs and table cells, so styles and tables survive (`docx_layout = preserved`). PDFs, slides and text files get a clean generated `.docx` (`rebuilt`). |
 
-**Controls:** `HumanInTheLoopMiddleware` on `apply_revision` (approve/reject) and `update_assignment` (approve/edit/reject), with descriptions generated from the database ("Apply version 2 of 'Syllabus': Moved 2026-11-12 → 2026-11-19"). Also `TodoListMiddleware` (the plan in the panel), `SummarizationMiddleware` (summarizes older context past 60k tokens, on the cheap model), `ModelCallLimitMiddleware(30)`, `ToolCallLimitMiddleware(draft_revision, 15)` as a cost cap, and the shared `BlockedActionsMiddleware`. Points and grades are out of scope.
+**Controls:** `HumanInTheLoopMiddleware` on `apply_revision` (approve/reject) and `update_assignment` (approve/edit/reject), with descriptions generated from the database ("Apply version 2 of 'Syllabus': Moved 2026-11-12 → 2026-11-19"). Also `TodoListMiddleware` (the plan in the panel), `SummarizationMiddleware` (`solo` mode only, past 60k tokens -- the only mode that reads whole documents with no preview cap; `workers` mode never realistically gets there, so it's skipped there), `ModelCallLimitMiddleware(30)`, `ToolCallLimitMiddleware(draft_revision, 15)` as a cost cap, and the shared `BlockedActionsMiddleware`. Points and grades are out of scope.
 
 ## Files
 - `agent.py`: middleware stack, modes, `MaterialsRunner` (resumes in the same mode, marks rejected drafts), offline demo planner

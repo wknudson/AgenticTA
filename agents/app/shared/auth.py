@@ -102,7 +102,8 @@ async def authorize_request(request: Request, actor: Actor = Depends(authenticat
                  "insight_id": ("misconception_insights", "insight_id"),
                  "assignment_id": ("assignments", "assignment_id"),
                  "package_id": ("unit_packages", "package_id"),
-                 "event_id": ("calendar_events", "event_id")}
+                 "event_id": ("calendar_events", "event_id"),
+                 "revision_id": ("material_revisions", "revision_id")}
     with connect() as conn:
         for parameter, (table, column) in resources.items():
             if parameter not in request.path_params:

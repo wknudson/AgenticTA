@@ -27,6 +27,8 @@ interface CheckinRowListProps {
   onOpenApprovals: () => void;
   /** Briefing / copy link / delete buttons for one row. */
   renderActions: (a: Assignment) => React.ReactNode;
+  /** Leave out the draft rows (the Modules list shows drafts in its own section). */
+  hideDrafts?: boolean;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -81,7 +83,7 @@ export const ProgressBar: React.FC<{ counts: CheckinCounts }> = ({ counts }) => 
   );
 };
 
-const CheckinRowList: React.FC<CheckinRowListProps> = ({ classId, checkins, onOpen, onOpenApprovals, renderActions }) => {
+const CheckinRowList: React.FC<CheckinRowListProps> = ({ classId, checkins, onOpen, onOpenApprovals, renderActions, hideDrafts = false }) => {
   const [overview, setOverview] = useState<ClassCheckinOverview | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const idsKey = checkins.map((a) => a.id).join(',');
@@ -146,7 +148,7 @@ const CheckinRowList: React.FC<CheckinRowListProps> = ({ classId, checkins, onOp
     return out;
   }, [checkins]);
 
-  const drafts: CheckinDraft[] = overview?.drafts ?? [];
+  const drafts: CheckinDraft[] = hideDrafts ? [] : overview?.drafts ?? [];
 
   if (checkins.length === 0 && drafts.length === 0) {
     return <p className="text-gray-400 text-sm italic px-1">No check-ins yet. Make one with “New check-in” above.</p>;

@@ -1,10 +1,11 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import Logo from './Logo';
 import { ChevronDown } from './Icons';
 import { ViewState, ClassSummary } from '../types';
 import { COLORS } from '../constants';
-import ClassTabs from './ClassTabs';
+import TeacherNav, { type TeacherNavId } from './nav/TeacherNav';
+import { listApprovals } from '../services/agentsApi';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -15,9 +16,61 @@ interface LayoutProps {
   onBackToClasses: () => void;
 }
 
+const NAV_BADGE_POLL_MS = 30_000;
+
+/**
+ * Pending-review counts for TeacherNav's badges, from the one GET /agents/approvals list:
+ *   - Teaching Improvements: every pending approval in the class, i.e. exactly what its
+ *     Review queue lists (improvements/ReviewQueue.tsx).
+ *   - Modules: pending module publications (publish_unit_package, publish_activity).
+ *   - Calendar: pending calendar publications (publish_calendar).
+ * Refreshed on class change, on the current view changing (so a decision made elsewhere
+ * updates the badge), on window focus, and periodically.
+ */
+function useNavBadges(classId: number | null, refreshKey: unknown): Partial<Record<TeacherNavId, number>> {
+  const [badges, setBadges] = useState<Partial<Record<TeacherNavId, number>>>({});
+  const seq = useRef(0);
+
+  const refresh = useCallback(() => {
+    if (classId == null) { setBadges({}); return; }
+    const mine = ++seq.current;
+    listApprovals(classId, 'pending')
+      .then(({ approvals }) => {
+        if (seq.current !== mine) return;
+        let modules = 0;
+        let calendar = 0;
+        for (const a of approvals) {
+          if (a.action_name === 'publish_unit_package' || a.action_name === 'publish_activity') modules += 1;
+          else if (a.action_name === 'publish_calendar') calendar += 1;
+        }
+        setBadges({ modules, calendar, 'teaching-improvements': approvals.length });
+      })
+      .catch(() => { if (seq.current === mine) setBadges({}); });
+  }, [classId]);
+
+  useEffect(() => { refresh(); }, [refresh, refreshKey]);
+
+  useEffect(() => {
+    const visible = () => document.visibilityState === 'visible';
+    const onFocus = () => refresh();
+    const onVisibility = () => { if (visible()) refresh(); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    const timer = window.setInterval(() => { if (visible()) refresh(); }, NAV_BADGE_POLL_MS);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(timer);
+    };
+  }, [refresh]);
+
+  return badges;
+}
+
 const Layout: React.FC<LayoutProps> = ({ children, currentView, onViewChange, onLogout, selectedClass, onBackToClasses }) => {
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
+  const badges = useNavBadges(selectedClass?.class_id ?? null, currentView);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -106,9 +159,9 @@ const Layout: React.FC<LayoutProps> = ({ children, currentView, onViewChange, on
           </div>
         </header>
 
-        {/* Class-level tabs — only shown when a class is selected */}
+        {/* Top-level teacher nav — only shown when a class is selected */}
         {!isClassSelect && selectedClass && (
-          <ClassTabs classId={selectedClass.class_id} currentView={currentView} onViewChange={onViewChange} />
+          <TeacherNav currentView={currentView} onNavigate={onViewChange} badges={badges} />
         )}
       </div>
 

@@ -119,7 +119,9 @@ export const listLibraryUnits = (classId: number, signal?: AbortSignal) =>
 
 export interface UnitPackageRequest {
   class_id: number;
-  unit: string;
+  /** A whole Library unit, specific files (library_file_ids), or both; at least one required. */
+  unit?: string;
+  library_file_ids?: number[];
   lesson_date: string;            // YYYY-MM-DD
   due_date?: string;              // ISO; the agent defaults it to the day before the lesson, 23:59
   due_day?: string;               // YYYY-MM-DD in the teacher's time zone (the calendar entry's day)
@@ -131,6 +133,9 @@ export interface UnitPackageRequest {
   explain_count: number;
   card_count?: number;
   offline: boolean;               // true = no-AI draft
+  /** Module concept (the Modules workspace): wired into assignments.ai_params on publish. */
+  learning_goal?: string;
+  tutor_instructions?: string;
 }
 
 export interface UnitPackageSummary {
@@ -198,6 +203,71 @@ export const getUnitPackage = (packageId: number, signal?: AbortSignal) =>
 /** The package a published check-in was built from (404 for check-ins made some other way). */
 export const getUnitPackageForAssignment = (assignmentId: number, signal?: AbortSignal) =>
   agentsFetch<UnitPackage>(`/games/unit-package/by-assignment/${assignmentId}`, { signal });
+
+// ---- Standalone practice-game results, per student (Class workspace's student profile).
+// Groups study_activity_responses / game_scores by student instead of the teacher insights
+// endpoint's per-item-across-all-students shape (backend/routes/teacher.ts). Plain facts only;
+// no AI interpretation (that's the Teaching Improvements workspace).
+
+export interface StudentGameActivityResult {
+  activity_id: number;
+  title: string;
+  kind: string;
+  unit: string | null;
+  /** Set when this game belongs to a check-in's unit package, rather than a standalone game. */
+  assignment_id: number | null;
+  created_at: string;
+  items_total: number;
+  items_answered: number;
+  items_mastered: number;
+  items_missed: number;
+  /** items_mastered / items_answered, 0-1; null when the student hasn't answered anything. */
+  accuracy: number | null;
+}
+
+export interface StudentGameScoreResult {
+  assignment_id: number;
+  unit: string | null;
+  points: number;
+  current_streak: number;
+  best_streak: number;
+  answers: number;
+  unlocked_at: string | null;
+  started_at: string;
+  updated_at: string;
+}
+
+export interface StudentGameResults {
+  student_id: number;
+  class_id: number;
+  unit: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  activities: StudentGameActivityResult[];
+  scores: StudentGameScoreResult[];
+}
+
+export interface StudentGameResultsFilters {
+  /** One Library unit (study_activities.unit / assignments.unit). */
+  unit?: string;
+  /** YYYY-MM-DD, inclusive. */
+  startDate?: string;
+  /** YYYY-MM-DD, inclusive. */
+  endDate?: string;
+}
+
+export const getStudentGameResults = (
+  classId: number,
+  studentId: number,
+  filters?: StudentGameResultsFilters,
+  signal?: AbortSignal,
+) => {
+  const q = new URLSearchParams({ class_id: String(classId) });
+  if (filters?.unit) q.set('unit', filters.unit);
+  if (filters?.startDate) q.set('start_date', filters.startDate);
+  if (filters?.endDate) q.set('end_date', filters.endDate);
+  return agentsFetch<StudentGameResults>(`/games/students/${studentId}/results?${q.toString()}`, { signal });
+};
 
 // ---- Before-class briefing (misconceptions agent)
 

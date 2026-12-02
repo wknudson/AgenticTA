@@ -71,6 +71,13 @@ def health() -> dict[str, Any]:
 # ---------------------------------------------------------------- Approvals inbox
 @app.get("/agents/approvals")
 def list_approvals(class_id: int | None = None, status: str | None = "pending", agent: str | None = None):
+    """The review queue, already filterable by class/status/agent (pass status=None for every
+    status, e.g. a history view). Confirmed sufficient for a readable preview row: each item in
+    "approvals" already carries action_name, description (a human sentence, e.g. "Apply version 3
+    of 'Syllabus': revised ..."), agent, class_id, plus action_args, allowed_decisions, status,
+    thread_id (links to a materials run / scheduler draft), group_id (rows sharing one agent pause
+    decide together), decision, decided_by/decided_at and created_at. No fields were missing for a
+    preview, so nothing was added here -- see app/shared/approvals.py for the row shape."""
     return {"approvals": approvals.list_approvals(class_id=class_id, status=status or None, agent=agent)}
 
 

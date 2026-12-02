@@ -8,8 +8,10 @@ import {
   type EditableQuestion,
   type EditedPackage,
   type PackageEdit,
+  type PackageEditResult,
   type PackageSettingsEdit,
   type PackageWarning,
+  type RegenerateResult,
   type RegenerateTarget,
 } from '../../services/packageApi';
 import { GAME_LABEL, eveningBefore, isoDay } from './format';
@@ -233,6 +235,15 @@ interface Props {
   /** Leave edit mode (unsaved edits are thrown away first). */
   onClose: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  /** Override where edits are saved (default: PATCH /games/unit-package/{id}). The Modules
+   * workspace passes its own client so this editor can be reused against a different endpoint
+   * without duplicating all of its UI. */
+  save?: (packageId: number, edit: PackageEdit) => Promise<PackageEditResult>;
+  /** Override where a single question/card is regenerated (default: the games unit-package route). */
+  regenerate?: (packageId: number, target: RegenerateTarget) => Promise<RegenerateResult>;
+  /** Hide the tutor-mode and mastery-threshold controls in the Settings section (the Modules
+   * workspace edits those in its own dedicated Tutor settings section instead). */
+  hideTutorAndThreshold?: boolean;
 }
 
 type Target = { type: 'question'; key: string } | { type: 'item'; activityId: number; key: string };
@@ -242,7 +253,11 @@ type Target = { type: 'question'; key: string } | { type: 'item'; activityId: nu
  * model answer, rubric), game cards, and the settings. Save sends the whole thing (PATCH);
  * "Regenerate" swaps one question or card for a new one (saving pending edits first).
  */
-const PackageEditor = forwardRef<PackageEditorHandle, Props>(({ pkg, onSaved, onClose, onDirtyChange }, ref) => {
+const PackageEditor = forwardRef<PackageEditorHandle, Props>(({
+  pkg, onSaved, onClose, onDirtyChange, save, regenerate: regenerateFn, hideTutorAndThreshold,
+}, ref) => {
+  const doSave = save ?? updateUnitPackage;
+  const doRegenerate = regenerateFn ?? regeneratePackagePart;
   const [initial] = useState(() => buildDraft(pkg, pkg.review?.edit_warnings ?? []));
   const [draft, setDraft] = useState<Draft>(initial.draft);
   const [base, setBase] = useState<Draft>(initial.draft);
@@ -288,7 +303,7 @@ const PackageEditor = forwardRef<PackageEditorHandle, Props>(({ pkg, onSaved, on
     setError('');
     setSavedNote('');
     try {
-      const res = await updateUnitPackage(current.package_id, toEdit(d, b));
+      const res = await doSave(current.package_id, toEdit(d, b));
       setNotices({});
       const saved = adopt(res.package, res.warnings);
       setSavedNote(res.warnings.length
@@ -330,7 +345,7 @@ const PackageEditor = forwardRef<PackageEditorHandle, Props>(({ pkg, onSaved, on
     }
     setBusyKey(rowKey);
     try {
-      const res = await regeneratePackagePart(saved.pkg.package_id, req);
+      const res = await doRegenerate(saved.pkg.package_id, req);
       const next = adopt(res.package, res.warnings);
       const newKeyAt = target.type === 'question'
         ? next.questions[index]?.key
@@ -416,22 +431,26 @@ const PackageEditor = forwardRef<PackageEditorHandle, Props>(({ pkg, onSaved, on
           <label className="block text-xs font-medium text-gray-700">Due
             <input type="datetime-local" className={input} value={s.due_local} onChange={(e) => setSettings({ due_local: e.target.value })} />
           </label>
-          <label className="block text-xs font-medium text-gray-700">Tutor
-            <select className={input} value={s.tutor_mode} onChange={(e) => setSettings({ tutor_mode: e.target.value as TutorMode })}>
-              <option value="hints_only">Hints only</option>
-              <option value="answer_after_tries">The answer after honest tries</option>
-            </select>
-          </label>
-          {s.tutor_mode === 'answer_after_tries' && (
+          {!hideTutorAndThreshold && (
+            <label className="block text-xs font-medium text-gray-700">Tutor
+              <select className={input} value={s.tutor_mode} onChange={(e) => setSettings({ tutor_mode: e.target.value as TutorMode })}>
+                <option value="hints_only">Hints only</option>
+                <option value="answer_after_tries">The answer after honest tries</option>
+              </select>
+            </label>
+          )}
+          {!hideTutorAndThreshold && s.tutor_mode === 'answer_after_tries' && (
             <label className="block text-xs font-medium text-gray-700">Honest tries before the tutor explains
               <input type="number" min={1} max={10} className={input} value={s.reveal_after}
                 onChange={(e) => setSettings({ reveal_after: Math.min(10, Math.max(1, Math.round(Number(e.target.value) || 1))) })} />
             </label>
           )}
-          <label className="block text-xs font-medium text-gray-700">Check-in unlocks at (% of cards mastered)
-            <input type="number" min={5} max={100} step={5} className={input} value={s.threshold}
-              onChange={(e) => setSettings({ threshold: Math.min(100, Math.max(5, Math.round(Number(e.target.value) || 80))) })} />
-          </label>
+          {!hideTutorAndThreshold && (
+            <label className="block text-xs font-medium text-gray-700">Check-in unlocks at (% of cards mastered)
+              <input type="number" min={5} max={100} step={5} className={input} value={s.threshold}
+                onChange={(e) => setSettings({ threshold: Math.min(100, Math.max(5, Math.round(Number(e.target.value) || 80))) })} />
+            </label>
+          )}
         </div>
       </section>
 

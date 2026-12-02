@@ -200,6 +200,28 @@ def _pii_middleware() -> list[AgentMiddleware]:
             PIIMiddleware("phone_number", detector=PHONE_RE.pattern, strategy="redact", apply_to_input=True)]
 
 
+def _ai_params(raw: Any) -> dict[str, str]:
+    """assignments.ai_params, either shape: the Module publish flow writes JSON
+    {"learning_goal"?, "instructions"?} (games/package.py); older/other assignments may still
+    have a plain instructions string (unit_package's old shape, or set directly by Express).
+    Always returns {"learning_goal"?, "instructions"?} with only the keys that are set."""
+    text = (raw or "").strip()
+    if not text:
+        return {}
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError):
+        return {"instructions": text}
+    if isinstance(parsed, dict):
+        out = {}
+        if (goal := str(parsed.get("learning_goal") or "").strip()):
+            out["learning_goal"] = goal
+        if (instr := str(parsed.get("instructions") or "").strip()):
+            out["instructions"] = instr
+        return out
+    return {"instructions": text}  # some other JSON value: treat the raw text as instructions
+
+
 def system_prompt(ctx: TutorContext) -> str:
     a, q, st = ctx.assignment, ctx.question, ctx.status
     lines = [
@@ -228,8 +250,11 @@ def system_prompt(ctx: TutorContext) -> str:
             "Never state the correct answer, never say which option is right or wrong, and never write an "
             "explanation they could copy. If they ask for the answer, kindly say you can't and give a hint instead.",
         ]
-    if (a.get("ai_params") or "").strip():
-        lines += ["", f"The teacher's instructions (follow them): {a['ai_params'].strip()}"]
+    params = _ai_params(a.get("ai_params"))
+    if params.get("learning_goal"):
+        lines += ["", f"Learning goal for this check-in: {params['learning_goal']}"]
+    if params.get("instructions"):
+        lines += ["", f"The teacher's instructions (follow them): {params['instructions']}"]
     lines += ["", f"The question: {q.text}"]
     if q.kind == "choice":
         lines.append("Options: " + "; ".join(o["option_text"] for o in q.options))

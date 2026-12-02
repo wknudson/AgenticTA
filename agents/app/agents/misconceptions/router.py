@@ -62,7 +62,8 @@ def run(class_id: int = Query(...), assignment_id: int | None = None):
     except ValueError as exc:
         raise HTTPException(502, str(exc)) from exc
     except (ConnectionError, TimeoutError, HTTPError, ResponseError) as exc:
-        raise HTTPException(503, "Ollama is unavailable. Start Ollama and ensure the configured local model is downloaded.") from exc
+        raise HTTPException(503, "Couldn't reach the team's model. Check OLLAMA_BASE_URL and OLLAMA_API_KEY "
+                                 "(or start a local Ollama with the configured model downloaded).") from exc
 
 
 @router.post("/demo")
@@ -100,9 +101,34 @@ def insights(class_id: int, status: str | None = None):
     return {"insights": rows}
 
 
+@router.patch("/insights/{insight_id}/dismiss")
+def dismiss_insight(insight_id: int, class_id: int = Query(...)):
+    """The teacher's own call: no LLM, no approval group, nothing downstream to trigger.
+    Only a fresh ('new') insight can be dismissed; one already sent to materials or resolved
+    has already been acted on, so dismissing it now would be misleading."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT status FROM misconception_insights WHERE insight_id = ? AND class_id = ?",
+            (insight_id, class_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Insight not found for this class.")
+        if row["status"] != "new":
+            raise HTTPException(409, "This insight has already been reviewed.")
+        conn.execute(
+            "UPDATE misconception_insights SET status = 'dismissed' WHERE insight_id = ? AND class_id = ?",
+            (insight_id, class_id),
+        )
+    return {"insight_id": insight_id, "status": "dismissed"}
+
+
 @router.post("/insights/{insight_id}/draft")
 def draft_material_update(insight_id: int, class_id: int = Query(...)):
-    """Teacher approval sends this suggestion to Materials for a separately approved draft."""
+    """Teacher's FIRST approval: approve the suggestion FOR DRAFTING (status new -> sent_to_materials)
+    and kick off a materials agent run with it as input. This is deliberately separate from the
+    SECOND approval that publishes the resulting draft (apply_revision, below): approving a draft
+    request only asks an agent to write something; approving apply_revision actually changes what
+    students see. Named "draft", not "request-draft", but it is the "approve for drafting" step."""
     with connect() as conn:
         row = conn.execute(
             "SELECT topic, suggestion, status FROM misconception_insights WHERE insight_id = ? AND class_id = ?",

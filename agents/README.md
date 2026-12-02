@@ -30,6 +30,37 @@ agents/
 - **Personal overrides** in an agent `.env`: `MODEL_<ROLE>=provider:model`, `LANGSMITH_PROJECT=...`, `OLLAMA_BASE_URL=...`.
 - **When you add a model role** to `config.yaml`, add its key to that agent's `.env.example` so teammates know.
 
+## Using the shared Ollama model without the homelab mesh
+
+The `misconceptions`, `materials`, and `games` agents (and anyone else who sets
+`MODEL_*=ollama:...`) talk to a shared Ollama instance (`qwen2.5:7b`) running on a homelab
+box. Most teammates are **not** on that homelab's WireGuard mesh, so `.env.example`
+defaults `OLLAMA_BASE_URL` to the public path: a Cloudflare Tunnel in front of a small
+auth proxy, gated by a shared secret so it isn't wide open. `npm run setup` copies this
+default into your own agent `.env` (gitignored, never commit real values) — just fill in
+the key:
+
+```
+OLLAMA_BASE_URL=https://<team-tunnel-host>   # ask a teammate; not kept in the repo
+OLLAMA_API_KEY=<ask a teammate for the current shared key>
+```
+
+If you *are* on the homelab's WireGuard mesh (currently just the project owner), use the
+direct, lower-latency path instead — no key needed since there's no proxy in front of it
+on that path — by overriding in your own `.env`:
+
+```
+OLLAMA_BASE_URL=http://<homelab-mesh-address>:11434
+OLLAMA_API_KEY=
+```
+
+`OLLAMA_API_KEY` is sent as `Authorization: Bearer <key>` on every request to
+`OLLAMA_BASE_URL` (see `get_model()` in `app/shared/llm.py`); it's a no-op if unset, so this
+doesn't change anything for teammates already on the mesh. Requests without the key get a
+401 from the proxy in front of the homelab box, and only read/inference endpoints
+(`/api/generate`, `/api/chat`, `/api/embeddings`, `/api/tags`, `/api/show`) are reachable
+through it — the model-management endpoints are blocked even with a valid key.
+
 ## How the pieces differ (on purpose)
 
 | Agent | Built with | Shows |

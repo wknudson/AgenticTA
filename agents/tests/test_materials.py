@@ -213,6 +213,24 @@ def test_run_detail_shows_plan_steps_and_diffs(client):
     assert listed[0]["thread_id"] == out["thread_id"] and listed[0]["mode"] == "offline"
 
 
+def test_revision_diff_endpoint_matches_the_run_detail_diff(client):
+    class_id = new_class(client)
+    out = client.post("/agents/materials/demo", params={"class_id": class_id}).json()
+    detail = client.get(f"/agents/materials/runs/{out['thread_id']}", params={"class_id": class_id}).json()
+    rev = detail["revisions"][0]
+    with connect() as conn:
+        revision_id = conn.execute("SELECT revision_id FROM material_revisions WHERE draft_file_id = ?",
+                                   (rev["draft_file_id"],)).fetchone()[0]
+    res = client.get(f"/agents/materials/revisions/{revision_id}/diff")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["revision_id"] == revision_id
+    assert body["base_file_id"] == rev["base_file_id"] and body["draft_file_id"] == rev["draft_file_id"]
+    assert body["rows"] == rev["diff"]["rows"] and body["stats"] == rev["diff"]["stats"]
+    assert body["stats"]["changed"] >= 1
+    assert client.get("/agents/materials/revisions/999999/diff").status_code == 404
+
+
 def test_docx_download_keeps_the_teachers_formatting_and_revert_restores(client):
     import docx
 

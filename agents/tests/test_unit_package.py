@@ -11,6 +11,7 @@ import pytest
 from app.agents.games import models as ai
 from app.agents.games import package as pkg
 from app.agents.games.extract import NotEnoughMaterial, Source, _Extractor, _dedupe, alternates, build_package
+from app.shared import library
 from app.shared.db import connect
 from app.shared.student_auth import issue_student_token
 
@@ -413,3 +414,143 @@ def test_offline_flag_skips_models_even_with_keys(client, filed, monkeypatch):
     out = make_package(client, offline=True, title="Offline flag")
     assert out["summary"]["generated_by"] == "offline"
     decide(client, out["package_id"], "reject")
+
+
+# ---------------------------------------------------------------- Module: file-picking by specific Library files
+def test_file_ids_as_sole_source_material(client, filed, term):
+    """library_file_ids instead of a unit: same no-AI generator, no unit tag required."""
+    file_ids = sorted(f.file_id for f in library.list_files(BIO, unit=UNIT))
+    assert len(file_ids) >= 2
+    r = client.post("/agents/games/unit-package", json={
+        "class_id": BIO, "library_file_ids": file_ids, "lesson_date": WED.isoformat(), "title": "Picked files module",
+    })
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["status"] == "waiting_for_approval" and out["summary"]["flashcards"] == 10
+    pid = out["package_id"]
+    p = client.get(f"/agents/games/unit-package/{pid}").json()
+    assert p["unit"] == "", "no unit tag given, only picked files"
+    assert p["settings"]["source_file_ids"] == file_ids
+    assert p["settings"]["title"] == "Picked files module"
+    assert [a["kind"] for a in p["activities"]] == ["flashcards", "matching", "fill_in"]
+    decide(client, pid, "reject")
+
+
+def test_file_ids_combine_with_a_unit(client, filed, term):
+    """unit and library_file_ids together: sources are the union (the task calls file_ids an
+    alternative/additional input, not exclusive-or)."""
+    one_id = [min(f.file_id for f in library.list_files(BIO, unit=UNIT))]
+    out = make_package(client, library_file_ids=one_id, title="Unit + picked file")
+    pid = out["package_id"]
+    p = client.get(f"/agents/games/unit-package/{pid}").json()
+    assert p["unit"] == UNIT and p["settings"]["source_file_ids"] == one_id
+    decide(client, pid, "reject")
+
+
+def test_file_ids_without_usable_text_is_409(client, filed):
+    r = client.post("/agents/games/unit-package", json={"class_id": BIO, "library_file_ids": [999999],
+                                                         "lesson_date": WED.isoformat()})
+    assert r.status_code == 409 and "no filed text" in r.json()["detail"]
+
+
+def test_unit_or_file_ids_is_required(client):
+    r = client.post("/agents/games/unit-package", json={"class_id": BIO, "lesson_date": WED.isoformat()})
+    assert r.status_code == 422
+
+
+def test_editing_and_regenerate_work_on_a_file_ids_package(client, filed, term):
+    """editing.py's material lookup (grounding checks, regenerate candidates) follows
+    settings['source_file_ids'] instead of re-querying by unit once a package was built that way."""
+    file_ids = sorted(f.file_id for f in library.list_files(BIO, unit=UNIT))
+    out = client.post("/agents/games/unit-package", json={
+        "class_id": BIO, "library_file_ids": file_ids, "lesson_date": WED.isoformat(),
+    }).json()
+    pid = out["package_id"]
+    p = client.get(f"/agents/games/unit-package/{pid}").json()
+    fc = next(a for a in p["activities"] if a["kind"] == "flashcards")
+    r = client.post(f"/agents/games/unit-package/{pid}/regenerate",
+                    json={"kind": "item", "activity_id": fc["activity_id"], "item_id": fc["items"][0]["item_id"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["generated_by"] == "offline"
+    r2 = client.patch(f"/agents/games/unit-package/{pid}", json={"settings": {"title": "Renamed via files"}})
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["package"]["settings"]["title"] == "Renamed via files"
+    decide(client, pid, "reject")
+
+
+# ---------------------------------------------------------------- Module: "create it myself" (empty draft)
+def test_draft_empty_module_builds_from_scratch_and_publishes(client, term):
+    r = client.post("/agents/games/modules/draft-empty", json={"class_id": BIO, "title": "Scratch module"})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["status"] == "draft" and "approval_groups" not in out, "no approval until it's submitted"
+    assert out["missing"], "an empty module lists what it still needs"
+    assert out["summary"] == {"flashcards": 0, "matching": 0, "fill_in": 0, "mc": 0, "explain": 0,
+                              "generated_by": "manual", "tutor_mode_label": "Guided hints"}
+    pid = out["package_id"]
+    p = client.get(f"/agents/games/unit-package/{pid}").json()
+    assert (p["status"], p["unit"], p["generated_by"], p["questions"]) == ("draft", "", "manual", [])
+    assert [a["kind"] for a in p["activities"]] == ["flashcards", "matching", "fill_in"]
+    assert all(a["items"] == [] for a in p["activities"]), "no AI call: every game starts empty"
+    assert sorted(out["activity_ids"]) == sorted(a["activity_id"] for a in p["activities"])
+    # the teacher builds it from scratch with the existing draft editor (same PATCH as any draft)
+    fc_id = next(a["activity_id"] for a in p["activities"] if a["kind"] == "flashcards")
+    edit = client.patch(f"/agents/games/unit-package/{pid}", json={
+        "questions": [{"text": "Why does this matter?", "kind": "explain",
+                      "answer": "Because it keeps the cell alive.", "rubric": "It keeps the cell alive."}],
+        "activities": [{"activity_id": fc_id, "items": [
+            {"front": "Term A", "back": "Definition A"}, {"front": "Term B", "back": "Definition B"},
+            {"front": "Term C", "back": "Definition C"}, {"front": "Term D", "back": "Definition D"},
+        ]}],
+        "settings": {"lesson_date": WED.isoformat(), "due_date": (WED - timedelta(days=1)).isoformat(),
+                     "tutor_mode": "answer_after_tries", "tutor_reveal_after": 3,
+                     "learning_goal": "Students can explain cell structure.",
+                     "tutor_instructions": "Use baseball analogies."},
+    })
+    assert edit.status_code == 200, edit.text
+    p = client.get(f"/agents/games/unit-package/{pid}").json()
+    assert p["settings"]["learning_goal"] == "Students can explain cell structure."
+    assert p["settings"]["tutor_instructions"] == "Use baseball analogies."
+    sub = client.post(f"/agents/games/unit-package/{pid}/submit")
+    assert sub.status_code == 200, sub.text
+    assert sub.json()["status"] == "waiting_for_approval"
+    assert approval_for(client, pid)["allowed_decisions"] == ["approve", "reject"]
+
+    res = decide(client, pid, "approve")
+    assert res["status"] == "resumed" and res["result"]["status"] == "done"
+    p = client.get(f"/agents/games/unit-package/{pid}").json()
+    aid = p["assignment_id"]
+    assert p["status"] == "published" and aid
+    with connect() as conn:
+        a = dict(conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (aid,)).fetchone())
+    assert (a["tutor_mode"], a["tutor_reveal_after"]) == ("answer_after_tries", 3), \
+        "tutor settings from the module flow into the published assignment"
+    assert json.loads(a["ai_params"]) == {"learning_goal": "Students can explain cell structure.",
+                                          "instructions": "Use baseball analogies."}
+
+
+def test_draft_empty_unknown_class_is_404(client):
+    assert client.post("/agents/games/modules/draft-empty", json={"class_id": 999}).status_code == 404
+
+
+# ---------------------------------------------------------------- Module: learning_goal / tutor_instructions on publish
+def test_learning_goal_and_instructions_wired_into_ai_params_on_generated_package(client, filed, term):
+    out = make_package(client, title="With module fields", learning_goal="Explain photosynthesis simply.",
+                       tutor_instructions="Keep it upbeat.")
+    pid = out["package_id"]
+    assert client.get(f"/agents/games/unit-package/{pid}").json()["settings"]["learning_goal"] == \
+        "Explain photosynthesis simply."
+    res = decide(client, pid, "approve")
+    aid = client.get(f"/agents/games/unit-package/{pid}").json()["assignment_id"]
+    with connect() as conn:
+        raw = conn.execute("SELECT ai_params FROM assignments WHERE assignment_id = ?", (aid,)).fetchone()[0]
+    assert json.loads(raw) == {"learning_goal": "Explain photosynthesis simply.", "instructions": "Keep it upbeat."}
+
+
+def test_no_module_fields_leaves_ai_params_null(client, filed, term):
+    out = make_package(client, title="No module fields")
+    decide(client, out["package_id"], "approve")
+    aid = client.get(f"/agents/games/unit-package/{out['package_id']}").json()["assignment_id"]
+    with connect() as conn:
+        raw = conn.execute("SELECT ai_params FROM assignments WHERE assignment_id = ?", (aid,)).fetchone()[0]
+    assert raw is None, "no behavior change for packages that don't use the new fields"
