@@ -48,6 +48,10 @@ def get_model(agent: str, role: str = "main", *, script: Sequence[AIMessage] | N
         return ScriptedChatModel(responses=list(script))
     spec = model_spec(agent, role)
     provider, model = spec["provider"], spec["model"]
+    if provider == "anthropic":
+        # Current Claude models reject sampling parameters (400 "temperature is deprecated").
+        for name in ("temperature", "top_p", "top_k"):
+            kwargs.pop(name, None)
     env_var = PROVIDER_KEYS.get(provider)
     if env_var:
         key = provider_key(agent, provider)
