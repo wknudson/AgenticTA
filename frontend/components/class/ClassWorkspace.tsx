@@ -4,10 +4,8 @@
  * (components/ClassInfo.tsx + StudentPasswordsCard.tsx, components/TeacherGrades.tsx,
  * components/TeacherMetrics.tsx) into one workspace instead of three.
  *
- * Shaped as an agent panel (components/agents/registry.tsx's AgentPanelProps) so the integration
- * pass can register it as `{ view: 'AGENT_CLASS', label: 'Class', component: ClassWorkspace, ... }`
- * in AGENT_TABS and have ClassTabs.tsx drop its old 'class' entry (Students/Grades/Metrics
- * sub-tabs) in favor of this single tab. See README.md in this folder.
+ * Shaped as an agent panel (components/agents/registry.tsx's AgentPanelProps) and registered as
+ * the Class tab in TeacherNav. See README.md in this folder.
  *
  * Reuses existing roster/grades/metrics UI and endpoints wholesale rather than rewriting them;
  * the only new surface is the student profile's standalone practice-game results (StudentProfile.tsx).

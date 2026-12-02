@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import type { ViewState } from '../../types';
 import { listReviewQueue, previewOf, reviewKindOf, targetViewOf, type ReviewKind, type ReviewQueueApproval } from './api';
+import { rememberModuleSelection } from '../modules/api';
 
 const KIND_STYLE: Record<ReviewKind, string> = {
   'Material revision': 'bg-blue-50 text-blue-800 border-blue-200',
@@ -13,7 +14,7 @@ const KIND_STYLE: Record<ReviewKind, string> = {
 
 const KIND_LINK_LABEL: Record<`AGENT_${string}`, string> = {
   AGENT_TEACHING_IMPROVEMENTS: 'Review here',
-  AGENT_GAMES: 'Open in Modules',
+  AGENT_MODULES: 'Open in Modules',
   AGENT_SCHEDULER: 'Open in Calendar',
   AGENT_APPROVALS: 'Open in Approvals',
 };
@@ -21,8 +22,8 @@ const KIND_LINK_LABEL: Record<`AGENT_${string}`, string> = {
 /**
  * Every pending approval across the class, any agent — material revisions and assignment
  * changes (decided right here, below), plus module and calendar publications (decided in
- * their own workspace; this just previews and links out). Same underlying data this
- * workspace's nav badge is sourced from.
+ * their own workspace; this just previews and links out). The Teaching Improvements nav
+ * badge (Layout.tsx useNavBadges) counts exactly the pending rows listed here.
  */
 const ReviewQueue: React.FC<{ classId: number; onNavigateView?: (view: ViewState) => void; onOpenHere: (kind: ReviewKind) => void }> = ({
   classId,
@@ -51,8 +52,14 @@ const ReviewQueue: React.FC<{ classId: number; onNavigateView?: (view: ViewState
   const go = (a: ReviewQueueApproval) => {
     const view = targetViewOf(a);
     const kind = reviewKindOf(a);
-    if (view === 'AGENT_TEACHING_IMPROVEMENTS') onOpenHere(kind);
-    else onNavigateView?.(view);
+    if (view === 'AGENT_TEACHING_IMPROVEMENTS') { onOpenHere(kind); return; }
+    if (view === 'AGENT_MODULES') {
+      // Open that exact module in Modules (its approve-in-place review), not just the list.
+      const args = (a.action_args ?? {}) as { package_id?: unknown; activity_id?: unknown };
+      if (typeof args.package_id === 'number') rememberModuleSelection(classId, { packageId: args.package_id });
+      else if (typeof args.activity_id === 'number') rememberModuleSelection(classId, { activityId: args.activity_id });
+    }
+    onNavigateView?.(view);
   };
 
   return (

@@ -14,11 +14,9 @@ type Tab = 'threads' | 'queue';
  * Teaching Improvements: student evidence -> recurring difficulty -> suggested improvement
  * -> draft revision -> teacher review -> approved update, as one connected workspace.
  *
- * Combines InsightsPanel.tsx's display of `misconception_insights` (steps 1-2),
- * MaterialsPanel.tsx's draft/instruction flow (steps 3-4), and ApprovalsInbox.tsx's
- * decide/audit safeguards (steps 5-6) — see InsightThread.tsx and DraftReview.tsx for the
- * per-topic thread, api.ts for the new/assumed endpoints, and ReviewQueue.tsx for the
- * cross-agent tab.
+ * Shows `misconception_insights` (steps 1-2), the materials agent's draft runs (steps 3-4)
+ * and their approvals (steps 5-6) — see InsightThread.tsx and DraftReview.tsx for the
+ * per-topic thread, api.ts for the endpoints, and ReviewQueue.tsx for the cross-agent tab.
  *
  * IMPORTANT: there are always TWO separate approvals per suggestion. Approving a suggestion
  * only sends it to Materials to draft (InsightThread's "Approve suggestion & request draft").
@@ -53,7 +51,7 @@ const ImprovementsWorkspace: React.FC<AgentPanelProps> = ({ classId, onNavigateV
   }, [loadInsights]);
 
   // ---- Draft revisions: a materials run per insight the teacher sent to drafting this
-  // session (thread id isn't stored on the insight by the backend, so we track it
+  // session (the thread id isn't stored on the insight by the backend, so we track it
   // ourselves once requestDraft/startRun hands one back), plus every other run the class
   // has going (so freeform requests, and drafts requested in an earlier session, show too).
   const [threadByInsight, setThreadByInsight] = useState<Record<number, string>>({});
@@ -112,24 +110,30 @@ const ImprovementsWorkspace: React.FC<AgentPanelProps> = ({ classId, onNavigateV
     }
   };
 
+  // POST .../insights/{id}/draft runs the materials agent synchronously, flips the insight to
+  // 'sent_to_materials' and returns that run's RunResult. Refresh the insight first, then
+  // load the run by its thread_id so DraftRunPanel shows the proposed changes under it.
   const handleRequestDraft = async (insight: Insight) => {
     setPerInsightBusy(insight.insight_id); setError(null); setNotice(null);
     try {
       const result = await requestDraft(insight.insight_id, classId);
-      const threadId = 'thread_id' in result ? String((result as { thread_id?: unknown }).thread_id ?? '') : '';
+      await loadInsights();
+      const threadId = typeof result.thread_id === 'string' ? result.thread_id : '';
       if (threadId) {
         setThreadByInsight((m) => ({ ...m, [insight.insight_id]: threadId }));
         loadRun(threadId);
       }
       setNotice(
-        'status' in result && result.status === 'waiting_for_approval'
-          ? 'Draft requested. Review the proposed file change below once the materials agent finishes.'
-          : 'Draft requested.',
+        result.status === 'waiting_for_approval'
+          ? 'Draft ready. Review the proposed change below; publishing it is a separate approval.'
+          : threadId ? 'Draft requested. The result is below.' : 'Draft requested.',
       );
-      await loadInsights();
       loadRunSummaries();
     } catch (e) {
+      // Shows the backend's detail (e.g. a 503 naming the missing model config, or a 409 when
+      // the insight was already reviewed); reload so a stale 'new' insight updates.
       setError(e instanceof Error ? e.message : String(e));
+      loadInsights();
     } finally {
       setPerInsightBusy(null);
     }

@@ -13,7 +13,7 @@ const STATUS_NOTE: Record<string, string> = {
 /**
  * One full thread: student evidence -> recurring difficulty -> suggested improvement ->
  * (once requested) draft revision -> teacher review. The insight itself is steps 1-2
- * (reusing InsightsPanel's display of `misconception_insights`); the nested DraftRunPanel,
+ * (a `misconception_insights` row); the nested DraftRunPanel,
  * when a draft has been requested, is steps 3-4 (the SECOND, separate approval).
  */
 const InsightThread: React.FC<{
@@ -73,7 +73,7 @@ const InsightThread: React.FC<{
           <p className="text-xs text-gray-500 w-full">Approval 1 of 2 for this topic: approving the suggestion itself for drafting (not yet the file change).</p>
           <button type="button" disabled={busy} onClick={() => onRequestDraft(insight)}
             className="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg bg-black text-white hover:bg-gray-800 disabled:opacity-50">
-            Approve suggestion &amp; request draft <ArrowRight className="w-3.5 h-3.5" />
+            {busy ? 'Drafting…' : <>Approve suggestion &amp; request draft <ArrowRight className="w-3.5 h-3.5" /></>}
           </button>
           <button type="button" disabled={busy} onClick={() => onDismiss(insight)}
             className="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50">
@@ -92,7 +92,7 @@ const InsightThread: React.FC<{
       )}
       {insight.status === 'sent_to_materials' && !draftRequested && (
         <p className="text-xs text-gray-500 border-t border-gray-100 pt-3">
-          A draft was requested for this topic in an earlier session. Find it in the review queue below (filter: Materials) or in the Materials tab.
+          A draft was requested for this topic in an earlier session. Find it under "Other draft materials updates" below, or in the Review queue tab.
         </p>
       )}
     </article>

@@ -1,21 +1,17 @@
 /**
- * The teacher's new Home page (view HOME), superseding components/home/ClassHome.tsx as part of
- * the nav consolidation into Home | Class | Modules | Teaching Improvements | Library | Calendar
+ * The teacher's Home page (view HOME), part of the nav consolidation into Home | Class | Modules | Teaching Improvements | Library | Calendar
  * (see components/nav/README.md for the full integration contract). Summarizes: the next lesson,
  * what needs the teacher's attention, and one card per workspace.
  *
- * Data sources (existing endpoints, reused as-is from ClassHome.tsx):
+ * Data sources (existing endpoints):
  *   - GET /agents/scheduler/feed            (schedulerFeedApi)   next check-in, its progress, drafts
  *   - GET /agents/misconceptions/checkins   (classOverviewApi)   check-ins due soon
  *   - GET /agents/filing/files              (library/libraryApi) files filed / to review
  *   - GET /agents/approvals                 (agentsApi)          pending approvals, bucketed below
  * Each call fails on its own: a card whose data didn't load just shows no status.
  *
- * TODO(integration pass): "what needs review" is meant to be a real per-workspace signal (Modules'
- * module-publish queue, Teaching Improvements' own queue, Calendar's publish queue). Today there's
- * only one generic endpoint (GET /agents/approvals, one row per pending action) with no per-
- * workspace split, so useWorkspaceReviewSignals below buckets by `action_name` as a placeholder.
- * Replace it with real per-workspace endpoints once Modules / Teaching Improvements exist.
+ * "What needs review" buckets GET /agents/approvals by action_name with the same rule as the nav
+ * badges: Teaching Improvements counts every pending approval (its review queue lists them all).
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -91,10 +87,12 @@ function useWorkspaceReviewSignals(classId: number): Loaded<WorkspaceReviewSigna
         let calendar = 0;
         let teachingImprovements = 0;
         for (const a of approvals) {
-          if (a.action_name === 'publish_unit_package') modules += 1;
+          // Same rule as the nav badges (Layout.tsx useNavBadges): Teaching Improvements' review
+          // queue lists everything pending; Modules and Calendar count their own kinds.
+          if (a.action_name === 'publish_unit_package' || a.action_name === 'publish_activity') modules += 1;
           else if (a.action_name === 'publish_calendar') calendar += 1;
-          else teachingImprovements += 1;
         }
+        teachingImprovements = approvals.length;
         setSignals({ modules, calendar, teachingImprovements, total: approvals.length });
       })
       .catch(() => { if (live) setSignals(null); });

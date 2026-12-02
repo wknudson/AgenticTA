@@ -8,7 +8,7 @@ export type ViewState =
   | 'LOGIN'
   | 'CLASS_SELECT'
   | 'CLASS_INFO'
-  /** A class's landing page (components/home/ClassHome.tsx). */
+  /** A class's landing page (components/home/TeacherHome.tsx). */
   | 'HOME'
   /** The Check-ins tab: the class's check-ins and "New check-in". */
   | 'CHECKINS'

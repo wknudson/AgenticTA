@@ -52,15 +52,14 @@ review). If the real response instead echoes the updated insight row, only
 `dismissInsight`'s return type and its one call site in `ImprovementsWorkspace.tsx` need to
 change.
 
-### `POST /agents/misconceptions/insights/{insight_id}/request-draft?class_id=`
+### `POST /agents/misconceptions/insights/{insight_id}/draft?class_id=`
 
-Assumed to be a rename/successor of the existing `POST .../insights/{id}/draft` endpoint
-(`agents/app/agents/misconceptions/router.py`), which already does exactly this today: kicks
-off a materials run targeting the suggestion and returns a `RunResult`
-(`{status: 'waiting_for_approval', thread_id, approval_groups}` or
-`{status: 'done', thread_id, output}`). We reuse that `RunResult` type here. The workspace
-reads `thread_id` off the response to start tracking/polling that materials run inline
-under the insight's thread.
+`draft_material_update` in `agents/app/agents/misconceptions/router.py`: runs the materials
+agent with the suggestion as input, sets the insight to `sent_to_materials` and returns the
+run's `RunResult` (`{status: 'waiting_for_approval', thread_id, approval_groups}` or
+`{status: 'done', thread_id, output}`). The workspace reloads the insights, then loads
+`GET /agents/materials/runs/{thread_id}?class_id=` and shows it in DraftReview under the
+insight. Errors (409 already reviewed, 503 missing model config) show the backend's detail.
 
 ### `GET /agents/materials/revisions/{revision_id}/diff`
 
@@ -109,7 +108,7 @@ otherwise derives both locally from `(agent, action_name)` via `KIND_BY_ACTION`:
 |---|---|---|---|
 | materials | `apply_revision` | Material revision | this page |
 | materials | `update_assignment` | Assignment change | this page |
-| games | `publish_unit_package` / `publish_activity` | Module publication | the Games tab (`AGENT_GAMES`) |
+| games | `publish_unit_package` / `publish_activity` | Module publication | Modules (`AGENT_MODULES`) |
 | scheduler | `publish_calendar` | Calendar publication | the Calendar tab (`AGENT_SCHEDULER`) |
 
 Note: this app doesn't have a separate "Modules" workspace yet, so module publications link

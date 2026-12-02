@@ -19,11 +19,13 @@ interface LayoutProps {
 const NAV_BADGE_POLL_MS = 30_000;
 
 /**
- * Pending-review counts for TeacherNav's badges, bucketed from the one flat
- * GET /agents/approvals list the same way components/home/TeacherHome.tsx's
- * useWorkspaceReviewSignals does (no per-workspace endpoint exists yet — see
- * components/nav/README.md). Refreshed on class change, on the current view changing (so a
- * decision made elsewhere updates the badge), on window focus, and periodically.
+ * Pending-review counts for TeacherNav's badges, from the one GET /agents/approvals list:
+ *   - Teaching Improvements: every pending approval in the class, i.e. exactly what its
+ *     Review queue lists (improvements/ReviewQueue.tsx).
+ *   - Modules: pending module publications (publish_unit_package, publish_activity).
+ *   - Calendar: pending calendar publications (publish_calendar).
+ * Refreshed on class change, on the current view changing (so a decision made elsewhere
+ * updates the badge), on window focus, and periodically.
  */
 function useNavBadges(classId: number | null, refreshKey: unknown): Partial<Record<TeacherNavId, number>> {
   const [badges, setBadges] = useState<Partial<Record<TeacherNavId, number>>>({});
@@ -37,13 +39,11 @@ function useNavBadges(classId: number | null, refreshKey: unknown): Partial<Reco
         if (seq.current !== mine) return;
         let modules = 0;
         let calendar = 0;
-        let teachingImprovements = 0;
         for (const a of approvals) {
-          if (a.action_name === 'publish_unit_package' || a.action_name === 'publish_module') modules += 1;
+          if (a.action_name === 'publish_unit_package' || a.action_name === 'publish_activity') modules += 1;
           else if (a.action_name === 'publish_calendar') calendar += 1;
-          else teachingImprovements += 1;
         }
-        setBadges({ modules, calendar, 'teaching-improvements': teachingImprovements });
+        setBadges({ modules, calendar, 'teaching-improvements': approvals.length });
       })
       .catch(() => { if (seq.current === mine) setBadges({}); });
   }, [classId]);

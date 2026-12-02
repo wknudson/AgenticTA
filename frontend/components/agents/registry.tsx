@@ -6,15 +6,13 @@
  */
 import React from 'react';
 import {
-  CalendarDays, ClipboardList, FolderOpen, Gamepad2, Inbox, Layers, Lightbulb, RefreshCw, Users,
+  CalendarDays, ClipboardList, FolderOpen, Inbox, Layers, Lightbulb, Users,
   type LucideIcon,
 } from 'lucide-react';
 import type { ViewState } from '../../types';
 import ApprovalsInbox from './ApprovalsInbox';
-import GamesPanel from './GamesPanel';
 import InsightsPanel from './InsightsPanel';
 import LibraryPanel from './LibraryPanel';
-import MaterialsPanel from './MaterialsPanel';
 import SchedulerPanel from './SchedulerPanel';
 import ClassWorkspace from '../class/ClassWorkspace';
 import ModulesWorkspace from '../modules/ModulesWorkspace';
@@ -35,7 +33,7 @@ export interface AgentPanelProps {
   onOpenBriefing?: (assignmentId: number) => void;
   onOpenApprovals?: () => void;
   /** Jump to any other tab (any ViewState), e.g. the Teaching Improvements review queue
-   *  linking out to Calendar or Games for a publication that's decided in that workspace. */
+   *  linking out to Calendar or Modules for a publication that's decided in that workspace. */
   onNavigateView?: (view: ViewState) => void;
 }
 
@@ -49,14 +47,11 @@ export interface AgentTab {
 }
 
 /**
- * Every agent panel, keyed by its `AGENT_${string}` view. `AGENT_CLASS`, `AGENT_MODULES` and
- * `AGENT_TEACHING_IMPROVEMENTS` are the three new consolidated workspaces reachable from
- * TeacherNav's 6-item row; `AGENT_GAMES`/`AGENT_INSIGHTS`/`AGENT_MATERIALS` stay registered
- * (and therefore still reachable via `findAgentTab`/direct `setView`, e.g. the briefing deep
- * link) even though TeacherNav no longer surfaces them as their own top-level tabs. Same for
- * `AGENT_APPROVALS`: no nav item links to it any more (its badge moved to Teaching
- * Improvements), but several flows still `setView('AGENT_APPROVALS')` directly after
- * publishing, so it stays registered/reachable.
+ * Every agent panel, keyed by its `AGENT_${string}` view. The first five are TeacherNav's
+ * workspaces. Two more have no nav item but are still opened directly:
+ *   - `AGENT_INSIGHTS` hosts the before-class briefing (App.tsx `openBriefing`).
+ *   - `AGENT_APPROVALS` is where `onOpenApprovals` lands, and the only screen that decides
+ *     calendar (`publish_calendar`) and practice-activity (`publish_activity`) approvals.
  */
 export const AGENT_TABS: AgentTab[] = [
   {
@@ -80,16 +75,8 @@ export const AGENT_TABS: AgentTab[] = [
     blurb: 'One place to go from a recurring misconception to a reviewed, published update — plus every pending approval across the class.',
   },
   {
-    view: 'AGENT_GAMES', label: 'Games', icon: Gamepad2, component: GamesPanel,
-    blurb: 'Makes extra study games on any topic for students to practice with, and shows which cards they miss.',
-  },
-  {
     view: 'AGENT_INSIGHTS', label: 'Insights', icon: Lightbulb, component: InsightsPanel,
     blurb: 'Finds what students got wrong and writes a short briefing before class.',
-  },
-  {
-    view: 'AGENT_MATERIALS', label: 'Materials', icon: RefreshCw, component: MaterialsPanel,
-    blurb: 'Suggests updates to your materials based on how students did.',
   },
   {
     view: 'AGENT_APPROVALS', label: 'Approvals', icon: Inbox,

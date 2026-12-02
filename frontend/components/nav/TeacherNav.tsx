@@ -3,9 +3,9 @@
  *
  *   Home | Class | Modules | Teaching Improvements | Library | Calendar
  *
- * This supersedes the old row in components/ClassTabs.tsx (Home | Library | Calendar | Check-ins
+ * This supersedes the old ClassTabs row (Home | Library | Calendar | Check-ins
  * | Games | Insights | Materials | Approvals | Class). INTEGRATION NOTE: "Class" was built here
- * assuming it would keep the old Students / Grades / Metrics sub-tabs, same as ClassTabs.tsx — but
+ * assuming it would keep the old Students / Grades / Metrics sub-tabs, same as ClassTabs — but
  * the Class-workspace team (components/class/ClassWorkspace.tsx, view AGENT_CLASS) consolidated
  * those three into one single workspace instead, same pattern as Modules/Teaching Improvements.
  * The integration pass pointed "Class" at AGENT_CLASS (single tab, no sub-tabs) to match, since a
@@ -13,9 +13,9 @@
  *
  * There is no standalone "Approvals" item any more. Pending-review counts instead show as a
  * small badge on whichever item now owns that review queue:
- *   - Modules: module publish review (today's "New check-in" unit-package approval).
- *   - Teaching Improvements: whatever else is waiting on the teacher there.
- *   - Calendar: calendar-publish approvals.
+ *   - Modules: pending module publications (publish_unit_package, publish_activity).
+ *   - Teaching Improvements: every pending approval, i.e. exactly what its Review queue lists.
+ *   - Calendar: pending calendar publications.
  * Pass those counts in via the `badges` prop (keyed by nav item id) — this component has no
  * opinion on where the numbers come from.
  *
@@ -28,7 +28,7 @@
  *     (ModulesWorkspace / ImprovementsWorkspace).
  * See README.md in this folder for the original rationale.
  *
- * Wired into Layout.tsx (replacing ClassTabs) as of the nav-consolidation integration pass.
+ * Wired into Layout.tsx (useNavBadges computes the badges).
  */
 import React, { useEffect, useRef } from 'react';
 import { CalendarDays, FolderOpen, House, LayoutGrid, TrendingUp, Users, type LucideIcon } from 'lucide-react';
@@ -82,7 +82,7 @@ const badgeText = (n: number) => (n > 99 ? '99+' : String(n));
 /**
  * Renders the 6-item row, plus a second row of sub-tabs when the active item has more than one
  * (only "Class" does today). Styling and interaction (scroll-into-view on phones, remembering
- * the last sub-page visited) follow the existing ClassTabs.tsx conventions.
+ * the last sub-page visited) follow the old ClassTabs conventions.
  */
 const TeacherNav: React.FC<TeacherNavProps> = ({ currentView, onNavigate, badges }) => {
   const active = teacherNavItemForView(currentView);
