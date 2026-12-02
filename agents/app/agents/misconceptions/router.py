@@ -62,7 +62,8 @@ def run(class_id: int = Query(...), assignment_id: int | None = None):
     except ValueError as exc:
         raise HTTPException(502, str(exc)) from exc
     except (ConnectionError, TimeoutError, HTTPError, ResponseError) as exc:
-        raise HTTPException(503, "Ollama is unavailable. Start Ollama and ensure the configured local model is downloaded.") from exc
+        raise HTTPException(503, "Couldn't reach the team's model. Check OLLAMA_BASE_URL and OLLAMA_API_KEY "
+                                 "(or start a local Ollama with the configured model downloaded).") from exc
 
 
 @router.post("/demo")

@@ -41,7 +41,7 @@ default into your own agent `.env` (gitignored, never commit real values) — ju
 the key:
 
 ```
-OLLAMA_BASE_URL=https://ollama-agentic-ta.cajuncloudservices.com
+OLLAMA_BASE_URL=https://<team-tunnel-host>   # ask a teammate; not kept in the repo
 OLLAMA_API_KEY=<ask a teammate for the current shared key>
 ```
 
@@ -50,7 +50,7 @@ direct, lower-latency path instead — no key needed since there's no proxy in f
 on that path — by overriding in your own `.env`:
 
 ```
-OLLAMA_BASE_URL=http://10.20.0.3:11434
+OLLAMA_BASE_URL=http://<homelab-mesh-address>:11434
 OLLAMA_API_KEY=
 ```
 

@@ -11,8 +11,8 @@
 # if a call fails with "model not found".
 #
 # -------------------------------------------------------------------------------
-# Local (Ollama) vs. API review, done when 10.20.0.3:11434 (WireGuard mesh; a modest
-# 20 vCPU / 10GB / 115GB VM, no GPU -- 7B-and-under quantized models only) came online:
+# Local (Ollama) vs. API review, done when the team's homelab model server came online
+# (a CPU-only VM, so 7B-and-under quantized models only):
 #
 #   scheduler/main        stays API (claude-haiku-5-5).  This is a real multi-step
 #                          ReAct loop: 5 tools (get_assignments, get_library_dates,

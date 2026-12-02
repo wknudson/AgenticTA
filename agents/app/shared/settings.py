@@ -79,7 +79,33 @@ def provider_key(agent: str, provider: str) -> str | None:
     return agent_setting(agent, env_var) if env_var else None
 
 
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
+
+
+def ollama_problem(agent: str) -> str | None:
+    """Why this agent can't use its Ollama model yet, or None if it's configured.
+
+    A local Ollama (no OLLAMA_BASE_URL, or a localhost URL) needs nothing. A remote one (the
+    team's shared model behind the tunnel) needs OLLAMA_API_KEY too, so a missing key is caught
+    before a run starts instead of as a 401 halfway through (after paid planner calls).
+    """
+    from urllib.parse import urlparse  # noqa: PLC0415
+
+    base = agent_setting(agent, "OLLAMA_BASE_URL")
+    if not base:
+        return None
+    host = (urlparse(base).hostname or "").lower()
+    if host in LOCAL_HOSTS:
+        return None
+    if not agent_setting(agent, "OLLAMA_API_KEY"):
+        return (f"OLLAMA_BASE_URL points at a remote model server but OLLAMA_API_KEY is not set "
+                f"(agents/app/agents/{agent}/.env or the project .env).")
+    return None
+
+
 def has_provider_key(agent: str, provider: str) -> bool:
+    if provider == "ollama":
+        return ollama_problem(agent) is None
     return PROVIDER_KEYS.get(provider) is None or bool(provider_key(agent, provider))
 
 
