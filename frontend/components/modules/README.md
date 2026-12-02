@@ -37,39 +37,44 @@ in the dedicated Tutor settings tab.
 The reused editor's Settings section still owns title / lesson date / due date (unchanged,
 visible) -- publishing a module creates an assignment, and those are the fields that drive it.
 
-## Backend endpoint assumptions (`api.ts`)
+## List, detail and deep links
 
-The real endpoints are being built by another team in parallel; these are the shapes I assumed,
-closely modeled on the existing unit-package contract (`agents/app/agents/games/README.md`):
+The default screen (`ModuleList.tsx`) lists every module in the class:
 
-- `POST /agents/games/modules/draft-empty {class_id}` -> `{status:"draft", module_id}`.
-  Assumed the fresh draft already contains one empty `flashcards`/`matching`/`fill_in` activity
-  shell each (so the reused editor's "add card" works immediately) and zero questions.
-- `POST /agents/games/modules/draft-assisted {class_id, file_ids, learning_goal, lesson_date,
-  due_date?, due_day?, title?, tutor_mode, tutor_reveal_after, mastery_threshold, mc_count,
-  explain_count, card_count?, course_context?, offline}` -> same response shape as today's
-  `POST /games/unit-package`, plus `module_id`. This is "Help me create it": the existing
-  unit-package graph (`agent.py`: `unit_sources -> draft_package -> review_package`), extended to
-  accept specific `file_ids` instead of only a unit name.
-- `GET /agents/games/modules/{module_id}` -> `{module_id, class_id, status, source_files:
-  [{file_id, title}], settings, generated_by, activities, questions, assignment_id, review}`.
-  Same shape as `GET /games/unit-package/{id}`, but `source_files` replaces `unit`, and `settings`
-  carries two extra free-text fields: `learning_goal`, `course_context`.
-- `PATCH /agents/games/modules/{module_id} {file_ids?, questions?, activities?, settings?}` ->
-  `{module, warnings}`. Same edit-and-validate contract as `PATCH /games/unit-package/{id}`
-  (`editing.py`), with `file_ids` replacing the unit as the way source materials are changed.
-- `POST /agents/games/modules/{module_id}/regenerate {kind, index | activity_id+item_id}` ->
-  same shape as the existing per-item regenerate endpoint.
-- Publishing goes through the **existing approvals flow**, not a new publish endpoint: I assumed
-  the draft's approval has `action_name: "publish_module"` and `action_args: {class_id,
-  module_id}`, mirroring `publish_unit_package`. `findModuleApproval`/`decideModule` in `api.ts`
-  look it up the same way `packageApi.ts` does for unit packages. **If the real action name or arg
-  key differs, only `api.ts` needs to change.**
-- `assignments.ai_params`: the two tutor free-text fields (`learning_goal`, `course_context`) are
-  sent on every create/update call as part of `settings`, on the assumption the backend stores
-  them there until the other team's wiring into `ai_params` lands; if they expect a different
-  field name or top-level placement, only the `ModuleSettings` shape and the two call sites in
-  `ModulesWorkspace.tsx` (`saveTutor`, `createAssistedModuleDraft` call) need updating.
+- **Drafts** (`getCheckinOverview(...).drafts`), marked "Waiting for approval" when a pending
+  `publish_unit_package` approval exists for the package, else "Not submitted yet".
+- **Check-in modules**: the class's check-ins (`mode: 'checkin'`) in `CheckinRowList` (counts and
+  status from the same overview call). Opening one finds its package
+  (`GET /games/unit-package/by-assignment/{id}`) and shows the workspace read-only.
+- **Practice-only games**: `GET /games/activities` (standalone `study_activities`), with per-item
+  practice signals (`fetchTeacherGameInsights`) once published and Approve / Reject while a
+  `publish_activity` approval is pending.
+
+A draft with a pending approval opens in the approve-in-place review (`UnitCheckinReview`);
+any other module opens in the four-tab workspace.
+
+To open a specific module from another view, call
+`rememberModuleSelection(classId, { packageId })` or `rememberModuleSelection(classId, { activityId })`
+from `./api.ts`, then navigate to `'AGENT_MODULES'`. The workspace reads and clears it on mount.
+
+## Backend endpoints (`api.ts`)
+
+A module is a unit package (`module_id` = `package_id`):
+
+- `POST /games/modules/draft-empty {class_id, title?}` creates a blank draft (one empty game per
+  kind, no questions) and files **no** approval: `{status: "draft", package_id, activity_ids,
+  summary, missing}`.
+- "Help me create it" uses `POST /games/unit-package` with `library_file_ids`; that path files the
+  approval right away, as before.
+- `GET` / `PATCH /games/unit-package/{id}` and `POST .../regenerate` read and edit the draft.
+- `POST /games/unit-package/{id}/submit` files the one `publish_unit_package` approval (args
+  `{class_id, package_id}`). 409 if it isn't a draft or is already waiting; 422
+  `{detail: {message, missing: [...]}}` if it has no questions and no game items, or no lesson or
+  due date. `moduleProblems()` applies the same rules in the browser so Submit stays disabled
+  and lists what's missing. `package.publish()` re-checks on approval; a failed check leaves the
+  approval pending.
+- Tutor free text is stored as `settings.learning_goal` / `settings.tutor_instructions` (shown
+  here as `course_context`) and written to `assignments.ai_params` on publish.
 
 ## What I deliberately did not change
 

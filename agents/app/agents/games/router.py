@@ -133,21 +133,48 @@ def draft_empty_module(body: DraftEmptyIn):
     """'Create it myself': a brand-new blank module -- no AI call, no source material yet, empty
     settings/questions and three empty games (flashcards, matching, fill_in) the teacher builds
     from scratch with the existing draft editor (PATCH /unit-package/{id}, same as a generated
-    draft). Sends the SAME one approval (publish_unit_package) as POST /unit-package, so it shows
-    up in the Approvals inbox right away and the teacher can keep editing while it's pending --
-    exactly the existing draft lifecycle, just starting from nothing instead of a generated
-    draft."""
+    draft). No approval yet: an empty module can't be published, so the teacher sends it for
+    approval with POST /unit-package/{id}/submit once it has content and dates.
+    Returns {status: "draft", package_id, activity_ids, summary, missing}."""
     with connect() as conn:
         if conn.execute("SELECT 1 FROM classes WHERE class_id = ?", (body.class_id,)).fetchone() is None:
             raise HTTPException(404, "Class not found")
     title = (body.title or "").strip() or "Untitled module"
     package_id, activity_ids = pkg.new_empty_package(body.class_id, title)
-    thread_id = f"games-{uuid.uuid4().hex[:12]}"
-    graph = build_agent()
-    out = runner.run({"class_id": body.class_id, "package_id": package_id},
-                     class_id=body.class_id, thread_id=thread_id, graph=graph)
     p = pkg.get_package(package_id)
-    return {**out, "package_id": package_id, "activity_ids": activity_ids, "summary": pkg.summary(p)}
+    return {"status": "draft", "package_id": package_id, "activity_ids": activity_ids,
+            "summary": pkg.summary(p), "missing": pkg.package_problems(p)}
+
+
+def _pending_publish_approval(package_id: int) -> bool:
+    with connect() as conn:
+        return conn.execute(
+            "SELECT 1 FROM approvals WHERE agent = 'games' AND status = 'pending' "
+            "AND action_name = 'publish_unit_package' AND json_extract(action_args, '$.package_id') = ?",
+            (package_id,)).fetchone() is not None
+
+
+@router.post("/unit-package/{package_id}/submit")
+def submit_unit_package(package_id: int):
+    """Send a draft module for approval: files the ONE publish_unit_package approval (args
+    {class_id, package_id}, same graph step and resumer as POST /unit-package) only when the
+    package has content and dates. 404 unknown, 409 when it isn't a draft or is already waiting
+    for approval, 422 {message, missing: [...]} when something is missing.
+    Returns {status: "waiting_for_approval", thread_id, approval_groups, package_id, summary}."""
+    p = pkg.get_package(package_id)
+    if p is None:
+        raise HTTPException(404, "Unit package not found")
+    if p["status"] != "draft":
+        raise HTTPException(409, f"This module is already {p['status']}.")
+    if _pending_publish_approval(package_id):
+        raise HTTPException(409, "This module is already waiting for approval.")
+    missing = pkg.package_problems(p)
+    if missing:
+        raise HTTPException(422, {"message": "This module isn't ready to submit.", "missing": missing})
+    thread_id = f"games-{uuid.uuid4().hex[:12]}"
+    out = runner.run({"class_id": p["class_id"], "package_id": package_id},
+                     class_id=p["class_id"], thread_id=thread_id, graph=build_agent())
+    return {**out, "package_id": package_id, "summary": pkg.summary(p)}
 
 
 @router.get("/unit-package/by-assignment/{assignment_id}")

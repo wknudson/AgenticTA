@@ -483,7 +483,8 @@ def test_draft_empty_module_builds_from_scratch_and_publishes(client, term):
     r = client.post("/agents/games/modules/draft-empty", json={"class_id": BIO, "title": "Scratch module"})
     assert r.status_code == 200, r.text
     out = r.json()
-    assert out["status"] == "waiting_for_approval" and len(out["approval_groups"]) == 1
+    assert out["status"] == "draft" and "approval_groups" not in out, "no approval until it's submitted"
+    assert out["missing"], "an empty module lists what it still needs"
     assert out["summary"] == {"flashcards": 0, "matching": 0, "fill_in": 0, "mc": 0, "explain": 0,
                               "generated_by": "manual", "tutor_mode_label": "Guided hints"}
     pid = out["package_id"]
@@ -492,9 +493,6 @@ def test_draft_empty_module_builds_from_scratch_and_publishes(client, term):
     assert [a["kind"] for a in p["activities"]] == ["flashcards", "matching", "fill_in"]
     assert all(a["items"] == [] for a in p["activities"]), "no AI call: every game starts empty"
     assert sorted(out["activity_ids"]) == sorted(a["activity_id"] for a in p["activities"])
-    row = approval_for(client, pid)
-    assert row["allowed_decisions"] == ["approve", "reject"]
-
     # the teacher builds it from scratch with the existing draft editor (same PATCH as any draft)
     fc_id = next(a["activity_id"] for a in p["activities"] if a["kind"] == "flashcards")
     edit = client.patch(f"/agents/games/unit-package/{pid}", json={
@@ -513,6 +511,10 @@ def test_draft_empty_module_builds_from_scratch_and_publishes(client, term):
     p = client.get(f"/agents/games/unit-package/{pid}").json()
     assert p["settings"]["learning_goal"] == "Students can explain cell structure."
     assert p["settings"]["tutor_instructions"] == "Use baseball analogies."
+    sub = client.post(f"/agents/games/unit-package/{pid}/submit")
+    assert sub.status_code == 200, sub.text
+    assert sub.json()["status"] == "waiting_for_approval"
+    assert approval_for(client, pid)["allowed_decisions"] == ["approve", "reject"]
 
     res = decide(client, pid, "approve")
     assert res["status"] == "resumed" and res["result"]["status"] == "done"

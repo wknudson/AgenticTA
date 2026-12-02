@@ -7,8 +7,9 @@
  * a "publish_module" approval). The Modules *backend* that actually landed instead extended the
  * existing unit-package contract (agents/app/agents/games/router.py, editing.py):
  *   - a "module" IS a unit package; `module_id` below is that package's `package_id`.
- *   - POST /games/modules/draft-empty is the only new endpoint (the blank-draft path); it reuses
- *     the existing draft/approval lifecycle (same `publish_unit_package` approval).
+ *   - POST /games/modules/draft-empty is the blank-draft path. It files no approval; the teacher
+ *     sends the finished draft with POST /games/unit-package/{id}/submit, which files the same
+ *     `publish_unit_package` approval a generated draft gets.
  *   - "Help me create it" reuses POST /games/unit-package with `library_file_ids` (added
  *     alongside the existing `unit` field) instead of a separate draft-assisted endpoint.
  *   - reading/editing/regenerating a draft reuses GET/PATCH /games/unit-package/{id} and
@@ -24,6 +25,9 @@
 import {
   agentsFetch,
   createUnitPackage,
+  listApprovals,
+  type Approval,
+  type UnitPackageCreated,
   type GameItem,
   type PackageQuestion,
   type TutorMode,
@@ -43,6 +47,8 @@ import {
   type RegenerateTarget,
 } from '../../services/packageApi';
 import { listFiles } from '../agents/library/libraryApi';
+import { fetchClassAssignments } from '../../services/api';
+import type { Assignment } from '../../types';
 
 export type { TutorMode, RegenerateTarget };
 
@@ -151,13 +157,12 @@ async function toModulePackage(p: EditedPackage): Promise<ModulePackage> {
  * Path 1, "Create it myself": a brand-new blank module -- no AI call, no source material yet.
  * POST /games/modules/draft-empty {class_id, title?} -> the created package_id (exposed here as
  * module_id), plus one empty flashcards/matching/fill_in activity shell each and zero questions.
- * Sends the same publish_unit_package approval as POST /unit-package, so it's in Approvals right
- * away, same as a generated draft.
+ * No approval yet (status 'draft'): an empty module can't be published, so the teacher sends it
+ * for approval with submitModule() once moduleProblems() is empty.
  */
 export const createEmptyModuleDraft = (classId: number, title?: string) =>
   agentsFetch<{
-    status: string; thread_id?: string; approval_groups?: string[];
-    package_id: number; activity_ids: number[]; summary: UnitPackageSummary;
+    status: string; package_id: number; activity_ids: number[]; summary: UnitPackageSummary; missing?: string[];
   }>('/games/modules/draft-empty', {
     method: 'POST',
     body: JSON.stringify({ class_id: classId, ...(title ? { title } : {}) }),
@@ -286,3 +291,111 @@ export const loadModuleAsPackage = (moduleId: number, signal?: AbortSignal): Pro
 export const saveModuleAsPackage = updateUnitPackage;
 
 export const regenerateModuleAsPackage = regeneratePackagePart;
+
+// ---------------------------------------------------------------------------------------------
+// Submitting a draft for approval (no empty modules).
+
+/**
+ * What still stops a draft from being published -- the same three rules as the backend's
+ * package.publish_problems(), so the Submit button can be disabled with the reasons shown.
+ * The server re-checks on submit and on publish.
+ */
+export function moduleProblems(m: {
+  settings: { lesson_date?: string | null; due_date?: string | null };
+  questions: unknown[];
+  activities: Array<{ items: unknown[] }>;
+}): string[] {
+  const missing: string[] = [];
+  const gameItems = m.activities.reduce((n, a) => n + (a.items?.length ?? 0), 0);
+  if (m.questions.length === 0 && gameItems === 0) missing.push('Add at least one check-in question or game item.');
+  if (!(m.settings.lesson_date ?? '').trim()) missing.push('Set the lesson date.');
+  if (!(m.settings.due_date ?? '').trim()) missing.push('Set the due date.');
+  return missing;
+}
+
+/**
+ * POST /games/unit-package/{id}/submit: files the module's one publish_unit_package approval
+ * (args {class_id, package_id}). 409 when it isn't a draft or is already waiting; 422
+ * {detail: {message, missing: [...]}} when something is missing.
+ */
+export const submitModule = (moduleId: number) =>
+  agentsFetch<UnitPackageCreated>(`/games/unit-package/${moduleId}/submit`, { method: 'POST' });
+
+// ---------------------------------------------------------------------------------------------
+// The Modules list: check-ins (published packages), drafts, and practice-only games.
+
+/** The class's check-ins (Express assignments with mode 'checkin'), shaped for CheckinRowList. */
+export async function listModuleCheckins(classId: number): Promise<Assignment[]> {
+  const rows = (await fetchClassAssignments(classId)) as unknown as Array<Record<string, unknown>>;
+  return rows
+    .filter((r) => r.mode === 'checkin')
+    .map((r): Assignment => ({
+      id: String(r.assignment_id),
+      title: String(r.assignment_name ?? ''),
+      type: typeof r.type === 'string' ? r.type : 'Homework',
+      dueDate: '',
+      dueDateRaw: (r.due_date as string | null | undefined) ?? null,
+      mode: 'checkin',
+      unit: (r.unit as string | null | undefined) ?? null,
+      lessonDate: (r.lesson_date as string | null | undefined) ?? null,
+    }));
+}
+
+/** A standalone practice game (study_activities with no package): GET /games/activities. */
+export interface PracticeActivity {
+  activity_id: number;
+  class_id: number;
+  unit: string | null;
+  kind: string;
+  title: string;
+  status: 'draft' | 'published' | 'rejected' | string;
+  attempts: number;
+  created_at: string;
+  items: Array<Record<string, string>>;
+  review: Array<{ item?: number; ok: boolean; feedback?: string; basis?: string }>;
+}
+
+export const listPracticeActivities = (classId: number) =>
+  agentsFetch<{ activities: PracticeActivity[] }>(`/games/activities?class_id=${classId}`).then((r) => r.activities);
+
+/** Pending publish approvals, by the package / activity they would publish. */
+export async function pendingModuleApprovals(classId: number): Promise<{
+  packages: Map<number, Approval>;
+  activities: Map<number, Approval>;
+}> {
+  const { approvals } = await listApprovals(classId, 'pending');
+  const packages = new Map<number, Approval>();
+  const activities = new Map<number, Approval>();
+  for (const a of approvals) {
+    if (a.action_name === 'publish_unit_package') packages.set(Number(a.action_args.package_id), a);
+    else if (a.action_name === 'publish_activity') activities.set(Number(a.action_args.activity_id), a);
+  }
+  return { packages, activities };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Deep links: another screen (e.g. Teaching Improvements' review queue) remembers which module
+// or practice game to open, then navigates to the 'AGENT_MODULES' view. Modules reads (and
+// clears) it when it mounts. Same pattern as rememberBriefingCheckin in ../checkin/format.ts.
+
+export type ModuleSelection = { packageId: number } | { activityId: number };
+
+const selectionKey = (classId: number) => `lyrning_modules_open_${classId}`;
+
+export function rememberModuleSelection(classId: number, selection: ModuleSelection): void {
+  try { window.sessionStorage.setItem(selectionKey(classId), JSON.stringify(selection)); } catch { /* storage unavailable */ }
+}
+
+export function takeRememberedModuleSelection(classId: number): ModuleSelection | null {
+  try {
+    const raw = window.sessionStorage.getItem(selectionKey(classId));
+    window.sessionStorage.removeItem(selectionKey(classId));
+    if (!raw) return null;
+    const v = JSON.parse(raw) as Record<string, unknown>;
+    if (Number(v.packageId) > 0) return { packageId: Number(v.packageId) };
+    if (Number(v.activityId) > 0) return { activityId: Number(v.activityId) };
+    return null;
+  } catch {
+    return null;
+  }
+}

@@ -1,25 +1,32 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle, ArrowLeft, CheckCircle2, FolderOpen, Gamepad2, Inbox,
-  Loader2, MessageCircleQuestion, Pencil, RotateCcw, Send, Sparkles, XCircle,
+  AlertTriangle, ArrowLeft, CheckCircle2, ExternalLink, FolderOpen, Gamepad2, Inbox,
+  Loader2, MessageCircleQuestion, Pencil, Send, Sparkles, XCircle,
 } from 'lucide-react';
 import type { AgentPanelProps } from '../agents/registry';
+import type { Assignment } from '../../types';
 import PackagePreview from '../checkin/PackagePreview';
 import { eveningBefore, formatDay, formatDue, isoDay } from '../checkin/format';
+import { getUnitPackageForAssignment } from '../../services/agentsApi';
 import {
   createAssistedModuleDraft,
   createEmptyModuleDraft,
   decideModule,
+  findModuleApproval,
   getModule,
   loadModuleAsPackage,
   moduleDecisionOutput,
+  moduleProblems,
   regenerateModuleAsPackage,
   saveModuleAsPackage,
+  submitModule,
+  takeRememberedModuleSelection,
   TUTOR_MODE_LABEL,
   updateModule,
   type ModulePackage,
   type TutorMode,
 } from './api';
+import { ModuleList, PendingModuleReview, PracticeActivityDetail } from './ModuleList';
 import FilePicker from './FilePicker';
 import TutorSettings, { type TutorSettingsValue } from './TutorSettings';
 
@@ -29,7 +36,7 @@ const SECTIONS: Array<{ key: Section; label: string; icon: typeof FolderOpen }> 
   { key: 'materials', label: 'Source materials', icon: FolderOpen },
   { key: 'content', label: 'Games & check-in', icon: Gamepad2 },
   { key: 'tutor', label: 'Tutor settings', icon: MessageCircleQuestion },
-  { key: 'publish', label: 'Review & publish', icon: Send },
+  { key: 'publish', label: 'Review & submit', icon: Send },
 ];
 
 const pill = 'inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium disabled:opacity-50';
@@ -44,51 +51,139 @@ const tutorValueFromModule = (m: ModulePackage): TutorSettingsValue => ({
 });
 
 /**
- * One lesson's "Modules" workspace: source materials, practice games, check-in questions and
- * tutor configuration all in one place, so a teacher never has to visit separate Games /
- * Assignments / Tutor pages to prepare a lesson. Two entry points create the draft
- * ("Create it myself" / "Help me create it"); everything after that -- picking files, editing
- * games & questions, setting the tutor, and publishing -- happens in the same four-tab workspace
- * regardless of which path created the draft.
+ * The "Modules" workspace. The default screen lists every module in the class (ModuleList):
+ * drafts (waiting for approval, or not submitted yet), check-in modules with class progress, and
+ * practice-only games. Selecting one opens it here:
+ *   - a draft whose publish_unit_package approval is pending -> the approve-in-place review
+ *     (UnitCheckinReview: edit, then Approve / Reject);
+ *   - any other module -> the four-tab workspace below (source materials, games & check-in,
+ *     tutor, review & submit), read-only once published;
+ *   - a practice-only game -> its items, review notes, practice signals and Approve / Reject.
+ * Two entry points create a new draft ("Create it myself" / "Help me create it").
  *
- * API assumptions for the not-yet-built backend endpoints are documented in ./README.md and kept
- * to one file, ./api.ts.
+ * Deep link from another view: rememberModuleSelection(classId, { packageId } | { activityId })
+ * (./api.ts), then navigate to 'AGENT_MODULES'; this opens that module when it mounts.
  */
-const ModulesWorkspace: React.FC<AgentPanelProps> = ({ classId, onOpenApprovals }) => {
-  const [moduleId, setModuleId] = useState<number | null>(null);
-  const [entry, setEntry] = useState<'choice' | 'assisted_form'>('choice');
+type Screen =
+  | { kind: 'list' }
+  | { kind: 'create'; entry: 'choice' | 'assisted_form' }
+  | { kind: 'opening' }
+  | { kind: 'module'; id: number }
+  | { kind: 'review'; id: number }
+  | { kind: 'activity'; id: number };
 
-  if (moduleId == null) {
-    return (
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        <div>
-          <h1 className="text-xl font-semibold text-gray-900">Modules</h1>
-          <p className="text-sm text-gray-600 mt-1 max-w-2xl">
-            Build one lesson's module here: source materials, practice games, check-in questions and
-            the tutor, all together, reviewed and published from one screen.
-          </p>
-        </div>
-        {entry === 'choice'
-          ? <EntryChoice classId={classId} onCreated={setModuleId} onPickAssisted={() => setEntry('assisted_form')} />
-          : (
-            <AssistedForm
-              classId={classId}
-              onCancel={() => setEntry('choice')}
-              onCreated={setModuleId}
-            />
-          )}
-      </div>
-    );
-  }
+const ModulesWorkspace: React.FC<AgentPanelProps> = (props) => <ModulesSession key={props.classId} {...props} />;
 
-  return (
-    <Workspace
-      classId={classId}
-      moduleId={moduleId}
-      onOpenApprovals={onOpenApprovals}
-      onStartOver={() => { setModuleId(null); setEntry('choice'); }}
-    />
+const ModulesSession: React.FC<AgentPanelProps> = ({ classId, teacherToken, onOpenApprovals, onOpenCheckin, onOpenBriefing }) => {
+  const [screen, setScreen] = useState<Screen>({ kind: 'list' });
+  const toList = useCallback(() => setScreen({ kind: 'list' }), []);
+
+  /** A package opens in the approve-in-place review while its approval is pending, else in the workspace. */
+  const openPackage = useCallback(async (id: number) => {
+    setScreen({ kind: 'opening' });
+    const approval = await findModuleApproval(classId, id).catch(() => null);
+    setScreen(approval ? { kind: 'review', id } : { kind: 'module', id });
+  }, [classId]);
+
+  const openCheckinRow = useCallback(async (a: Assignment) => {
+    setScreen({ kind: 'opening' });
+    try {
+      const p = await getUnitPackageForAssignment(Number(a.id));
+      setScreen({ kind: 'module', id: p.package_id });
+    } catch {
+      // A check-in that wasn't built from a module: its own page is the detail.
+      setScreen({ kind: 'list' });
+      onOpenCheckin?.(Number(a.id));
+    }
+  }, [onOpenCheckin]);
+
+  useEffect(() => {
+    const sel = takeRememberedModuleSelection(classId);
+    if (!sel) return;
+    if ('packageId' in sel) void openPackage(sel.packageId);
+    else setScreen({ kind: 'activity', id: sel.activityId });
+  }, [classId, openPackage]);
+
+  const backButton = (
+    <button type="button" onClick={toList} className="inline-flex items-center gap-1 text-sm text-gray-600 hover:text-black">
+      <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back to modules
+    </button>
   );
+  const frame = 'max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-4';
+
+  switch (screen.kind) {
+    case 'opening':
+      return (
+        <p className={`${frame} text-sm text-gray-500 flex items-center gap-2`}>
+          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Opening the module…
+        </p>
+      );
+    case 'module':
+      return (
+        <Workspace
+          key={screen.id}
+          classId={classId}
+          moduleId={screen.id}
+          onOpenApprovals={onOpenApprovals}
+          onOpenCheckin={onOpenCheckin}
+          onBack={toList}
+          onSubmitted={() => setScreen({ kind: 'review', id: screen.id })}
+        />
+      );
+    case 'review':
+      return (
+        <div className={frame}>
+          {backButton}
+          <PendingModuleReview key={screen.id} classId={classId} packageId={screen.id} onDone={toList}
+            onOpenApprovals={onOpenApprovals} onOpenCheckin={onOpenCheckin} />
+        </div>
+      );
+    case 'activity':
+      return (
+        <div className={frame}>
+          {backButton}
+          <PracticeActivityDetail key={screen.id} classId={classId} activityId={screen.id}
+            teacherToken={teacherToken} onOpenApprovals={onOpenApprovals} />
+        </div>
+      );
+    case 'create':
+      return (
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+          {backButton}
+          <div>
+            <h1 className="text-xl font-semibold text-gray-900">New module</h1>
+            <p className="text-sm text-gray-600 mt-1 max-w-2xl">
+              Build one lesson's module here: source materials, practice games, check-in questions and
+              the tutor, all together, reviewed and published from one screen.
+            </p>
+          </div>
+          {screen.entry === 'choice'
+            ? (
+              <EntryChoice classId={classId} onCreated={(id) => setScreen({ kind: 'module', id })}
+                onPickAssisted={() => setScreen({ kind: 'create', entry: 'assisted_form' })} />
+            ) : (
+              <AssistedForm
+                classId={classId}
+                onCancel={() => setScreen({ kind: 'create', entry: 'choice' })}
+                onCreated={(id) => setScreen({ kind: 'module', id })}
+              />
+            )}
+        </div>
+      );
+    default:
+      return (
+        <ModuleList
+          classId={classId}
+          onNew={() => setScreen({ kind: 'create', entry: 'choice' })}
+          onOpenPackage={(id) => { void openPackage(id); }}
+          onOpenActivity={(id) => setScreen({ kind: 'activity', id })}
+          onOpenCheckinRow={(a) => { void openCheckinRow(a); }}
+          onOpenCheckin={onOpenCheckin}
+          onOpenBriefing={onOpenBriefing}
+          onOpenApprovals={onOpenApprovals}
+        />
+      );
+  }
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -292,8 +387,12 @@ const Workspace: React.FC<{
   classId: number;
   moduleId: number;
   onOpenApprovals?: () => void;
-  onStartOver: () => void;
-}> = ({ classId, moduleId, onOpenApprovals, onStartOver }) => {
+  onOpenCheckin?: (assignmentId: number) => void;
+  /** Back to the Modules list. */
+  onBack: () => void;
+  /** After Submit filed the publish approval: the parent opens the approve-in-place review. */
+  onSubmitted: () => void;
+}> = ({ classId, moduleId, onOpenApprovals, onOpenCheckin, onBack, onSubmitted }) => {
   const [section, setSection] = useState<Section>('materials');
   const [module, setModuleState] = useState<ModulePackage | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -375,6 +474,31 @@ const Workspace: React.FC<{
 
   useEffect(() => { if (section === 'publish') void refresh(); }, [section, refresh]);
 
+  // Is the publish_unit_package approval already filed? null = don't know (approvals unreachable).
+  const [pending, setPending] = useState<boolean | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  useEffect(() => {
+    if (module?.status !== 'draft') return;
+    findModuleApproval(classId, moduleId).then((a) => setPending(!!a)).catch(() => setPending(null));
+  }, [classId, moduleId, module]);
+
+  const missing = module ? moduleProblems(module) : [];
+
+  const submit = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    setPublishError('');
+    try {
+      await submitModule(moduleId);
+      onSubmitted();
+    } catch (e) {
+      setPublishError(e instanceof Error ? e.message : String(e));
+      await refresh();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const approve = async () => {
     setBusy('approve');
     setPublishError('');
@@ -408,7 +532,7 @@ const Workspace: React.FC<{
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-3">
         <p role="alert" className="text-sm text-red-700 rounded-lg bg-red-50 border border-red-200 p-3">Couldn't load this module: {loadError}</p>
-        <button type="button" onClick={onStartOver} className={`${pill} border border-gray-300 text-gray-700 hover:bg-gray-50`}>Start over</button>
+        <button type="button" onClick={onBack} className={`${pill} border border-gray-300 text-gray-700 hover:bg-gray-50`}>Back to modules</button>
       </div>
     );
   }
@@ -418,6 +542,9 @@ const Workspace: React.FC<{
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-4">
+      <button type="button" onClick={onBack} className="inline-flex items-center gap-1 text-sm text-gray-600 hover:text-black">
+        <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back to modules
+      </button>
       <div className="bg-white rounded-xl border border-gray-200 p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -521,9 +648,9 @@ const Workspace: React.FC<{
         )}
       </section>
 
-      {/* Review & publish. */}
+      {/* Review & submit (then approve or reject once the approval is filed). */}
       <section hidden={section !== 'publish'} className="space-y-4">
-        {phase === 'approved' ? (
+        {phase === 'approved' || module.status === 'published' ? (
           <div className="bg-white rounded-2xl border border-gray-200 p-6 space-y-4" role="status">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="w-7 h-7 text-emerald-600 shrink-0" aria-hidden="true" />
@@ -533,11 +660,18 @@ const Workspace: React.FC<{
                 {output && <p className="text-sm text-gray-700 mt-2 break-words">{output}</p>}
               </div>
             </div>
-            <button type="button" onClick={onStartOver} className={`${pill} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
-              Back to Modules
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {onOpenCheckin && module.assignment_id != null && (
+                <button type="button" onClick={() => onOpenCheckin(module.assignment_id as number)} className={`${pill} bg-gray-900 text-white hover:bg-gray-800`}>
+                  <ExternalLink className="w-4 h-4" aria-hidden="true" /> Open the check-in page
+                </button>
+              )}
+              <button type="button" onClick={onBack} className={`${pill} border border-gray-300 text-gray-700 hover:bg-gray-50`}>
+                Back to modules
+              </button>
+            </div>
           </div>
-        ) : phase === 'rejected' ? (
+        ) : phase === 'rejected' || module.status === 'rejected' ? (
           <div className="bg-white rounded-2xl border border-gray-200 p-6 space-y-4" role="status">
             <div className="flex items-start gap-3">
               <XCircle className="w-7 h-7 text-gray-500 shrink-0" aria-hidden="true" />
@@ -546,8 +680,8 @@ const Workspace: React.FC<{
                 <p className="text-sm text-gray-600 mt-1">Nothing was published.</p>
               </div>
             </div>
-            <button type="button" onClick={onStartOver} className={`${pill} bg-gray-900 text-white hover:bg-gray-800`}>
-              <RotateCcw className="w-4 h-4" aria-hidden="true" /> Start another module
+            <button type="button" onClick={onBack} className={`${pill} bg-gray-900 text-white hover:bg-gray-800`}>
+              Back to modules
             </button>
           </div>
         ) : (
@@ -555,9 +689,10 @@ const Workspace: React.FC<{
             <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-3">
               <h2 className="font-semibold text-gray-900">What publishing will create</h2>
               <p className="text-sm text-gray-600">
-                This is a summary of the draft as last saved in each tab above. Approving goes through the same
-                approvals flow as every other assistant action; it creates the check-in assignment, its questions,
-                the games, the tutor's configuration and (when the date allows it) a calendar entry.
+                This is a summary of the draft as last saved in each tab above. Submitting sends it for approval,
+                through the same approvals flow as every other assistant action; approving creates the check-in
+                assignment, its questions, the games, the tutor's configuration and (when the date allows it) a
+                calendar entry.
               </p>
               <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
                 <div className="flex gap-2"><dt className="w-32 shrink-0 text-gray-500">Source files</dt>
@@ -567,7 +702,7 @@ const Workspace: React.FC<{
                 <div className="flex gap-2"><dt className="w-32 shrink-0 text-gray-500">Lesson</dt>
                   <dd className="text-gray-900">{module.settings.lesson_date ? formatDay(module.settings.lesson_date, true) : '(not set)'}</dd></div>
                 <div className="flex gap-2"><dt className="w-32 shrink-0 text-gray-500">Due</dt>
-                  <dd className="text-gray-900">{module.settings.due_date ? formatDue(module.settings.due_date) : 'Evening before the lesson'}</dd></div>
+                  <dd className="text-gray-900">{module.settings.due_date ? formatDue(module.settings.due_date) : '(not set)'}</dd></div>
                 <div className="flex gap-2"><dt className="w-32 shrink-0 text-gray-500">Games</dt>
                   <dd className="text-gray-900">{module.activities.map((a) => `${a.items.length} ${a.kind}`).join(', ') || 'None'}</dd></div>
                 <div className="flex gap-2"><dt className="w-32 shrink-0 text-gray-500">Check-in questions</dt>
@@ -586,11 +721,15 @@ const Workspace: React.FC<{
                   There are unsaved changes in another tab. Save them first, or they won't be part of what's published.
                 </p>
               )}
-              {module.questions.length === 0 && (
-                <p className="flex items-start gap-1.5 text-xs text-amber-800 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2">
+              {missing.length > 0 && (
+                <div className="flex items-start gap-1.5 text-xs text-amber-800 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2" role="status">
                   <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
-                  Add at least one check-in question before publishing.
-                </p>
+                  <div>
+                    <p className="font-medium">Before this can be {pending ? 'published' : 'submitted'}:</p>
+                    <ul className="list-disc pl-4 mt-1">{missing.map((m) => <li key={m}>{m}</li>)}</ul>
+                    <p className="mt-1">Lesson day, due date, questions and game cards are in "Games &amp; check-in".</p>
+                  </div>
+                </div>
               )}
             </div>
 
@@ -613,9 +752,24 @@ const Workspace: React.FC<{
                     </button>
                   </div>
                 </div>
+              ) : !pending ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={submit} disabled={submitting || missing.length > 0 || anyUnsaved}
+                      className={`${pill} bg-[#ba3638] text-white hover:opacity-90`}>
+                      {submitting ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Send className="w-4 h-4" aria-hidden="true" />}
+                      {submitting ? 'Submitting…' : 'Submit for approval'}
+                    </button>
+                  </div>
+                  <p className="text-xs text-gray-500">
+                    {missing.length > 0 ? 'Submit unlocks once everything above is filled in.'
+                      : anyUnsaved ? 'Save the other tabs first.'
+                        : 'Nothing is published yet: submitting puts it in your approvals, then you approve or reject it here.'}
+                  </p>
+                </div>
               ) : (
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={approve} disabled={busy !== null || module.questions.length === 0}
+                  <button type="button" onClick={approve} disabled={busy !== null || missing.length > 0}
                     className={`${pill} bg-emerald-600 text-white hover:bg-emerald-700`}>
                     {busy === 'approve' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Send className="w-4 h-4" aria-hidden="true" />}
                     {busy === 'approve' ? 'Publishing…' : 'Approve and publish'}

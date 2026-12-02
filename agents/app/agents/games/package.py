@@ -383,9 +383,37 @@ def _calendar_problem(conn: sqlite3.Connection, class_id: int, day: date) -> str
     return None
 
 
+def publish_problems(settings: dict[str, Any], questions: list[dict[str, Any]], game_items: int) -> list[str]:
+    """What still stops a draft from being published (empty list = ready). Used by publish()
+    itself and by POST /unit-package/{id}/submit, so the two can never disagree."""
+    missing = []
+    if not questions and game_items == 0:
+        missing.append("Add at least one check-in question or game item.")
+    if not (settings.get("lesson_date") or "").strip():
+        missing.append("Set the lesson date.")
+    if not (settings.get("due_date") or "").strip():
+        missing.append("Set the due date.")
+    return missing
+
+
+def package_problems(p: dict[str, Any]) -> list[str]:
+    """publish_problems() for a get_package() dict."""
+    return publish_problems(p["settings"], p["questions"], sum(len(a["items"]) for a in p["activities"]))
+
+
+class NotReadyToPublish(ValueError):
+    """The package is missing content or dates; args[0] is a readable message, .missing the list."""
+
+    def __init__(self, missing: list[str]):
+        super().__init__("This module isn't ready to publish: " + " ".join(missing))
+        self.missing = missing
+
+
 def publish(package_id: int) -> dict[str, Any]:
     """Approved: the check-in assignment, its questions and options, the games and (when the due
-    date passes the scheduler's rules) the calendar event, all in one transaction."""
+    date passes the scheduler's rules) the calendar event, all in one transaction. Raises
+    NotReadyToPublish (a ValueError) for an empty or undated package; resumed from an approval,
+    that becomes ResumeFailed(still_waiting=True), so the approval goes back to pending."""
     with connect() as conn:
         # Take the write lock before checking the status, so two approvals at once (two tabs)
         # can't both see "draft" and publish two assignments.
@@ -398,6 +426,11 @@ def publish(package_id: int) -> dict[str, Any]:
                     "calendar_note": f"Package was already {pkg['status']}; nothing changed."}
         s = json.loads(pkg["settings_json"])
         questions = json.loads(pkg["questions_json"] or "[]")
+        game_items = sum(len(json.loads(r["items_json"] or "[]")) for r in conn.execute(
+            "SELECT items_json FROM study_activities WHERE package_id = ? AND status = 'draft'", (package_id,)))
+        missing = publish_problems(s, questions, game_items)
+        if missing:
+            raise NotReadyToPublish(missing)
         class_id, unit = pkg["class_id"], pkg["unit"]
         label = unit or s.get("title") or "this module"  # unit is "" for a file-picked / empty-draft module
         types = sorted({"multiple_choice" if q["kind"] == "choice" else "short_answer" for q in questions})
