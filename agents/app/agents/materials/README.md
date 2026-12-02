@@ -7,7 +7,7 @@
 ```
 teacher instruction
    └─ PLANNER  claude-sonnet-5-5 (create_agent)     decides WHAT changes
-        write_todos → list_files / search_library / read_file / list_assignments → shift_dates
+        list_files / search_library / read_file / list_assignments → shift_dates
         ├─ draft_revision(file A) → EDITOR qwen2.5:7b (local) ┐  one worker per document, in parallel;
         ├─ draft_revision(file B) → EDITOR qwen2.5:7b (local) ├─ each returns find/replace edits that
         └─ draft_revision(file C) → EDITOR qwen2.5:7b (local) ┘  code applies and checks
@@ -27,7 +27,7 @@ teacher instruction
 | New versions, never overwrites | Drafts are `library_files` rows with `status = 'draft'` (invisible to students and search). Applying archives the old version. The panel has **Revert**, and a draft of a version that's since been replaced is refused as stale. |
 | Teacher's `.docx` edited in place | When the original is a `.docx`, the same edits are applied to its paragraphs and table cells, so styles and tables survive (`docx_layout = preserved`). PDFs, slides and text files get a clean generated `.docx` (`rebuilt`). |
 
-**Controls:** `HumanInTheLoopMiddleware` on `apply_revision` (approve/reject) and `update_assignment` (approve/edit/reject), with descriptions generated from the database ("Apply version 2 of 'Syllabus': Moved 2026-11-12 → 2026-11-19"). Also `TodoListMiddleware` (the plan in the panel), `SummarizationMiddleware` (`solo` mode only, past 60k tokens -- the only mode that reads whole documents with no preview cap; `workers` mode never realistically gets there, so it's skipped there), `ModelCallLimitMiddleware(30)`, `ToolCallLimitMiddleware(draft_revision, 15)` as a cost cap, and the shared `BlockedActionsMiddleware`. Points and grades are out of scope.
+**Controls:** `HumanInTheLoopMiddleware` on `apply_revision` (approve/reject) and `update_assignment` (approve/edit/reject), with descriptions generated from the database ("Apply version 2 of 'Syllabus': Moved 2026-11-12 → 2026-11-19"). Also `SummarizationMiddleware` (`solo` mode only, past 60k tokens -- the only mode that reads whole documents with no preview cap; `workers` mode never realistically gets there, so it's skipped there), `ModelCallLimitMiddleware(30)`, `ToolCallLimitMiddleware(draft_revision, 15)` as a cost cap, and the shared `BlockedActionsMiddleware`. Points and grades are out of scope.
 
 ## Files
 - `agent.py`: middleware stack, modes, `MaterialsRunner` (resumes in the same mode, marks rejected drafts), offline demo planner
@@ -54,6 +54,6 @@ This runs three graded cases (move the quiz, move a test earlier, add a section)
 ## Done when
 - [x] one instruction produces correct multi-file changes (offline demo + tests: syllabus, calendar, quiz, and the assignment)
 - [x] a rejected diff never applies (`test_rejected_revision_never_applies`)
-- [x] the plan and the worker edits are visible as separate steps in LangSmith (`write_todos`, `draft_revision` → `editor: <doc>`)
+- [x] the plan and the worker edits are visible as separate steps in LangSmith (planner tool calls, `draft_revision` → `editor: <doc>`)
 - [x] UI: instruction box, plan view, side-by-side diff per revision, `.docx` download of new versions
 - [ ] run the eval with real keys and put the numbers in the slides

@@ -78,7 +78,8 @@ A module is a unit package (`module_id` = `package_id`):
 
 ## What I deliberately did not change
 
-- The existing `AGENT_GAMES` tab, `GamesPanel.tsx`, `UnitCheckinEditor.tsx`/`UnitCheckinReview.tsx`
+- (Later: the `AGENT_GAMES` tab and `GamesPanel.tsx` were removed once Modules replaced them.)
+- The existing `UnitCheckinEditor.tsx`/`UnitCheckinReview.tsx`
   and the `CHECKINS` view are left in place and untouched (beyond the pluggability props on
   `PackageEditor`/`PackagePreview`, which default to the old behavior). The task describes
   *consolidating* those flows into Modules, but ripping out other teams' in-progress UI and its
