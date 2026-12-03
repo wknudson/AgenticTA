@@ -48,5 +48,8 @@ agents/evals/.cache/
 # Materials eval library (its own DB + generated .docx versions)
 agents/evals/.cache_materials/
 
+# Extracted copy of the tracked Python demo ZIP; canonical sources use python_loops_demo.
+test_materials/python-loops-browser-demo/
+
 # Claude Code orchestration artifacts (worktrees, etc.) -- not project files
 .claude/
