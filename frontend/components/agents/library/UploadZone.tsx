@@ -80,9 +80,13 @@ const UploadZone: React.FC<{ classId: number; onFiled: () => void }> = ({ classI
           type="file"
           multiple
           className="hidden"
-          onChange={(e) => {
-            run(Array.from(e.target.files ?? []));
-            e.target.value = '';
+          onChange={async (e) => {
+            const element = e.currentTarget;
+            try {
+              await run(Array.from(element.files ?? []));
+            } finally {
+              element.value = '';
+            }
           }}
         />
       </div>

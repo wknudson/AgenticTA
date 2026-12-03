@@ -1,0 +1,49 @@
+Unit 1: Quadratics and Factoring
+Algebra 2 Demo Lecture Notes
+Synthetic source material for practice generation and tutor grounding.
+
+Quadratic expression: a polynomial expression whose highest variable exponent is two.
+Quadratic equation: an equation written as ax^2 + bx + c = 0 with a nonzero.
+Coefficient: a number multiplying a variable term.
+Leading coefficient: the coefficient of the highest-degree term of a polynomial.
+Constant term: a term that has no variable.
+Monic quadratic: a quadratic expression with leading coefficient one.
+Factor: an expression multiplied by another expression to form a product.
+Factoring: rewriting an expression as a product of factors.
+Expansion: multiplying factors to express their product as a sum of terms.
+Binomial: a polynomial with two terms.
+Distributive property: multiplying an expression by a sum multiplies every term in that sum.
+Root: a value of the variable that makes a polynomial equal to zero.
+Zero product property: if a product equals zero, at least one factor equals zero.
+Perfect square trinomial: a trinomial that is the square of a binomial.
+Difference of squares: an expression a^2 - b^2 that factors as (a - b)(a + b).
+
+Factoring a monic quadratic
+For x^2 + bx + c, seek numbers p and q whose sum is b and whose product is c.
+Then x^2 + bx + c = (x + p)(x + q). The product determines the constant term
+because multiplying the constants produces pq. The sum determines the middle
+coefficient because the cross terms combine to (p + q)x.
+
+Worked example 1
+x^2 + 5x + 6 = (x + 2)(x + 3).
+The numbers 2 and 3 have sum 5 and product 6.
+Checking by expansion gives x^2 + 3x + 2x + 6 = x^2 + 5x + 6.
+
+Worked example 2
+x^2 - x - 6 = (x - 3)(x + 2).
+The numbers -3 and 2 have sum -1 and product -6.
+Checking by expansion gives x^2 + 2x - 3x - 6 = x^2 - x - 6.
+A negative constant requires opposite signs in the constant factors because
+the product of one negative number and one positive number is negative.
+Checking only the product is insufficient because the sum must also match the middle coefficient.
+
+Solving an equation
+x^2 - x - 6 = 0 becomes (x - 3)(x + 2) = 0.
+The zero product property gives x - 3 = 0 or x + 2 = 0, so x = 3 or x = -2.
+Factoring rewrites an expression; solving an equation finds values that make it true.
+The zero product property applies here because the product equals zero.
+
+Common mistake
+(x - 2)(x - 3) expands to x^2 - 5x + 6. It does not equal x^2 - x - 6.
+Two negative constants have a positive product, so they cannot produce constant term -6.
+Use expansion to check both the middle coefficient and the constant term.

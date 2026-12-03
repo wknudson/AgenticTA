@@ -446,6 +446,10 @@ def apply_edits(package_id: int, *, questions: list[dict[str, Any]] | None = Non
         if new_s is not None:
             conn.execute("UPDATE unit_packages SET settings_json = ? WHERE package_id = ?",
                          (json.dumps(new_s), package_id))
+            if new_s.get("title") != current["settings"].get("title"):
+                for kind, suffix in pkg.KIND_TITLES.items():
+                    conn.execute("UPDATE study_activities SET title = ? WHERE package_id = ? AND kind = ?",
+                                 (f"{new_s['title']} {suffix}", package_id, kind))
         conn.execute("UPDATE unit_packages SET review_json = ? WHERE package_id = ?", (json.dumps(review), package_id))
     _refresh_approval(package_id)
     return {"package": pkg.get_package(package_id), "warnings": warnings}

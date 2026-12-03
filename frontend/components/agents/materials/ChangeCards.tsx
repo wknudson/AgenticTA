@@ -3,6 +3,8 @@ import { AlertTriangle, Calendar, Check, Download, FileText, Undo2, X } from 'lu
 import { decideApproval } from '../../../services/agentsApi';
 import DiffView from './DiffView';
 import { AssignmentChange, downloadRevisionDocx, Revision, revertRevision } from './materialsApi';
+import { revisionStatus } from './revisionState';
+export { revisionStatus } from './revisionState';
 
 /** Approve / reject buttons shared by both cards.  Decisions go through the shared Approvals API. */
 export type Decide = (approvalId: number, type: 'approve' | 'edit' | 'reject', extra?: { edited_args?: Record<string, unknown>; message?: string }) => Promise<void>;
@@ -71,9 +73,7 @@ export const RevisionCard: React.FC<{ rev: Revision; decide: Decide; busy: boole
   const [showEdits, setShowEdits] = useState(false);
   const pending = rev.approval?.status === 'pending' && rev.status === 'draft';
   // The agent applies a group of changes only after the last one is decided.
-  const shown = rev.status !== 'draft' ? rev.status
-    : rev.approval?.status === 'rejected' ? 'rejected'
-      : rev.approval && rev.approval.status !== 'pending' ? 'queued' : 'draft';
+  const shown = revisionStatus(rev);
   const s = rev.diff.stats;
 
   const [cardError, setCardError] = useState<string | null>(null);

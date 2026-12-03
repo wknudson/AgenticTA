@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, Sequence
+from typing import Annotated, Any, Sequence, TypedDict
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
@@ -46,18 +46,51 @@ from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.prebuilt import ToolNode
+from langgraph.types import interrupt
 
 from app.shared import approvals
 from app.shared.db import connect, now_iso
 from app.shared.guardrails import BlockedActionsMiddleware, assert_safe_toolset
-from app.shared.hitl import HitlRunner, checkpointer
+from app.shared.hitl import HitlRunner, checkpointer, hitl_request
 from app.shared.llm import get_model
 
 from .editor import LLMEditor, OfflineEditor
 from .prompts import PLANNER_PROMPT_SOLO, PLANNER_PROMPT_WORKERS
-from .tools import Mode, make_tools, tool_json
+from .tools import Mode, apply_revision, make_tools, tool_json
 
 MAX_EDITOR_JOBS = 15
+
+
+class RevisionReviewState(TypedDict, total=False):
+    messages: Annotated[list[Any], add_messages]
+    review_draft_file_id: int
+    review_approved: bool
+
+
+def build_revision_review():
+    """Submit an existing draft through HITL without asking a model to plan again."""
+    def request_review(state: RevisionReviewState):
+        file_id = state["review_draft_file_id"]
+        action = {"name": "apply_revision", "args": {"draft_file_id": file_id},
+                  "allowed_decisions": ["approve", "reject"]}
+        action["description"] = _describe_revision(action)
+        decision = interrupt(hitl_request([action]))["decisions"][0]
+        approved = decision["type"] == "approve"
+        return {"review_approved": approved, "messages": [
+            AIMessage("Revision approved for application." if approved else "Revision rejected; original unchanged.",
+                      tool_calls=[{"name": "apply_revision", "args": action["args"],
+                                   "id": f"revision-review-{uuid.uuid4().hex}"}] if approved else [])]}
+
+    graph = StateGraph(RevisionReviewState)
+    graph.add_node("request_review", request_review)
+    graph.add_node("apply_reviewed_revision", ToolNode([apply_revision]))
+    graph.add_edge(START, "request_review")
+    graph.add_conditional_edges("request_review", lambda s: "apply_reviewed_revision" if s["review_approved"] else END)
+    graph.add_edge("apply_reviewed_revision", END)
+    return graph.compile(checkpointer=checkpointer())
 
 # ---------------------------------------------------------------- approval descriptions (shown in the inbox)
 def _describe_revision(tool_call: dict[str, Any], *_: Any) -> str:
@@ -210,7 +243,9 @@ class MaterialsRunner(HitlRunner):
         if thread_id not in self._live_graphs:  # e.g. the service restarted while waiting for the teacher
             mode = run_mode(thread_id)
             try:
-                self._live_graphs[thread_id] = (
+                cp = checkpointer().get_tuple({"configurable": {"thread_id": thread_id}})
+                review_only = cp and cp.checkpoint.get("channel_values", {}).get("review_draft_file_id")
+                self._live_graphs[thread_id] = build_revision_review() if review_only else (
                     build_agent("offline", planner=DemoPlanner(steps=[_demo_summary])) if mode == "offline"
                     else build_agent(mode))
             except Exception as e:  # e.g. no API key: nothing ran, so the decision goes back to pending

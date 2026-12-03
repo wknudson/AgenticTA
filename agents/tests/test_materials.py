@@ -127,6 +127,60 @@ def file_name(file_id):
         return conn.execute("SELECT original_name FROM library_files WHERE file_id = ?", (file_id,)).fetchone()[0]
 
 
+def orphan_draft(client):
+    class_id = new_class(client)
+    base_id = next(f.file_id for f in library.list_files(class_id) if 'Syllabus' in f.original_name)
+    graph = build_agent(script=[
+        AIMessage('', tool_calls=[{'name': 'draft_revision', 'id': 'draft-only', 'args': {
+            'file_id': base_id, 'instructions': 'Move the quiz one week.',
+            'date_changes': [{'old': QUIZ_DATE, 'new': NEW_DATE}],
+        }}]),
+        AIMessage('Saved a draft, without requesting publication.'),
+    ])
+    out = runner.run({'messages': [('user', 'Draft a change for review.')]}, class_id=class_id, graph=graph)
+    detail = client.get(f"/agents/materials/runs/{out['thread_id']}?class_id={class_id}").json()
+    rev = detail['revisions'][0]
+    assert rev['status'] == 'draft' and rev['approval'] is None
+    return class_id, out['thread_id'], rev
+
+
+@pytest.mark.parametrize('decision', ['approve', 'reject'])
+def test_submit_orphan_draft_requires_separate_decision_and_survives_restart(client, decision):
+    class_id, thread_id, rev = orphan_draft(client)
+    url = f"/agents/materials/revisions/{rev['draft_file_id']}/submit"
+    result = client.post(url)
+    assert result.status_code == 200, result.text
+    assert result.json()['status'] == 'waiting_for_approval'
+    assert library.get_file(rev['base_file_id']).status == 'filed'
+    assert library.get_file(rev['draft_file_id']).status == 'draft'
+    assert client.post(url).status_code == 409, 'a second submit must not duplicate the approval'
+    rows = group_rows(client, class_id, result.json())
+    assert len(rows) == 1 and rows[0]['action_args'] == {'draft_file_id': rev['draft_file_id']}
+    runner._live_graphs.pop(thread_id, None)  # rebuild without model credentials
+    decided = decide(client, rows[0], decision)
+    assert decided['result']['status'] == 'done'
+    detail = client.get(f'/agents/materials/runs/{thread_id}?class_id={class_id}').json()
+    assert detail['revisions'][0]['status'] == ('applied' if decision == 'approve' else 'rejected')
+    assert library.get_file(rev['base_file_id']).status == ('archived' if decision == 'approve' else 'filed')
+    assert client.post(url).status_code == 409
+
+
+def test_orphan_review_enforces_owner_and_rejects_stale_draft(client):
+    from app.main import app
+    from app.shared.auth import Actor, authenticate
+    _, _, rev = orphan_draft(client)
+    url = f"/agents/materials/revisions/{rev['draft_file_id']}/submit"
+    previous = app.dependency_overrides[authenticate]
+    try:
+        app.dependency_overrides[authenticate] = lambda: Actor('teacher', 1)
+        assert client.post(url).status_code == 403
+    finally:
+        app.dependency_overrides[authenticate] = previous
+    with connect() as conn:
+        conn.execute("UPDATE library_files SET status = 'archived' WHERE file_id = ?", (rev['base_file_id'],))
+    assert client.post(url).status_code == 409
+
+
 def test_demo_drafts_every_affected_file_in_one_approval_group(client):
     class_id = new_class(client)
     out = client.post("/agents/materials/demo", params={"class_id": class_id}).json()

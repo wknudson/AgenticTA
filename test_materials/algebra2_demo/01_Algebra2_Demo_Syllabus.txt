@@ -1,0 +1,20 @@
+Algebra 2 Demo Syllabus
+Synthetic course materials for testing AgenticTA. No real students or school are represented.
+
+Course: Algebra 2 Demo
+Unit 1: Quadratics and Factoring
+Unit 2: Exponential Functions
+
+2026-12-07 First day of classes
+2026-12-18 Last day of classes
+2026-12-11 No school - teacher planning day
+2026-12-10 Unit 1 factoring lesson
+2026-12-15 Unit 1 quiz - quadratics and factoring
+2026-12-17 Unit 2 exponential functions introduction
+
+Unit 1 covers factors, expansion, quadratic equations, roots and the zero product property.
+Students practice multiplying binomials and checking factorizations by expansion.
+Unit 2 covers exponential growth and decay.
+
+Teaching policy: practice is formative. Check-in completion shows participation;
+completion alone does not establish independent understanding.

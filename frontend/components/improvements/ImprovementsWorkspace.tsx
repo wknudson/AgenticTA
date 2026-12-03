@@ -236,6 +236,7 @@ const ImprovementsWorkspace: React.FC<AgentPanelProps> = ({ classId, onNavigateV
               draftRequested={!!threadByInsight[insight.insight_id]}
               decide={decide}
               decideBusy={decideBusy !== null}
+              onChanged={refreshAfterDecision}
             />
           ))}
 
@@ -272,7 +273,7 @@ const ImprovementsWorkspace: React.FC<AgentPanelProps> = ({ classId, onNavigateV
                   </div>
                   {expandedRuns.has(r.thread_id) && (
                     <div className="mt-3">
-                      <DraftRunPanel run={runs[r.thread_id]} decide={decide} busy={decideBusy !== null} />
+                      <DraftRunPanel run={runs[r.thread_id]} decide={decide} busy={decideBusy !== null} onChanged={refreshAfterDecision} />
                     </div>
                   )}
                 </div>

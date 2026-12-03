@@ -1,0 +1,23 @@
+Unit 1: Quadratics and Factoring
+Algebra 2 Demo Practice Worksheet
+Synthetic teacher reference. Review generated questions before publication.
+
+1. Factor x^2 + 5x + 6.
+Teacher reference: (x + 2)(x + 3), since 2 + 3 = 5 and 2 times 3 = 6.
+
+2. Factor x^2 - x - 6.
+Teacher reference: (x - 3)(x + 2), since -3 + 2 = -1 and -3 times 2 = -6.
+
+3. Explain why two negative constant factors do not work for x^2 - x - 6.
+Teacher reference: their product is positive, but the required constant term is negative.
+
+4. Solve x^2 - x - 6 = 0 and justify the step after factoring.
+Teacher reference: x = 3 or x = -2. The product equals zero, so at least one factor equals zero.
+
+5. Explain why testing only the product of the constants is not enough.
+Teacher reference: their sum must also match the middle coefficient.
+
+6. Expand (x - 2)(x - 3).
+Teacher reference: x^2 - 5x + 6.
+
+Use the explanatory lecture notes as the main module source.

@@ -476,7 +476,8 @@ def practice(assignment_id: int, student_id: int = Depends(current_student)):
                             (assignment_id,)).fetchall()
         progress = ck.item_progress(conn, student_id, assignment_id)
         stats = ck.practice_stats(conn, student_id, assignment_id)
-    acts = [{"activity_id": r["activity_id"], "kind": r["kind"], "title": r["title"],
+    acts = [{"activity_id": r["activity_id"], "kind": r["kind"],
+             "title": f"{a['assignment_name']} {pkg.KIND_TITLES.get(r['kind'], r['kind'])}",
              "items": pkg.student_items(r["kind"], json.loads(r["items_json"] or "[]"))} for r in rows]
     return {
         "assignment": {"assignment_id": a["assignment_id"], "title": a["assignment_name"], "unit": a["unit"],

@@ -1,0 +1,16 @@
+Algebra 2 Demo Course Calendar
+Synthetic demonstration schedule. All dates are intentional.
+
+2026-12-07 First day of classes
+2026-12-08 Unit 1 reading - Quadratics and Factoring notes
+2026-12-10 Unit 1 factoring lesson
+2026-12-11 No school - teacher planning day
+2026-12-15 Unit 1 quiz - quadratics and factoring
+2026-12-17 Unit 2 exponential functions introduction
+2026-12-18 Last day of classes
+
+Intentional validation case:
+2026-12-12 Unit 1 practice quiz - invalid Saturday event
+
+The Saturday quiz should be skipped or rejected by calendar validation.
+First/last day and no-school markers configure the term; they need not become ordinary events.

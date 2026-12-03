@@ -39,6 +39,11 @@ teacher instruction
 - Tests: `agents/tests/test_materials.py` · Eval: `agents/evals/materials_eval.py`
 
 ## API
+- `POST /agents/materials/revisions/{file_id}/submit`: queue an existing draft when the planner
+  finished without asking for publication. This creates an approval; it does not publish.
+  The normal approval endpoint applies or rejects it, including after a service restart.
+  Drafts without an approval must be shown as unsubmitted, never approved. Stale drafts and
+  duplicate submissions are rejected. `file_id` is the draft's Library file ID.
 - `POST /agents/materials/run` `{class_id, instruction, mode: "workers"|"solo"}` starts in the background and returns `thread_id`
 - `GET /agents/materials/runs/{thread_id}?class_id=` returns the plan (todos), every step, revisions with side-by-side diffs, assignment changes, and token usage
 - `POST /agents/materials/demo?class_id=` offline, no keys: moves the Unit 3 quiz a week in every document that mentions it (run the Library demo first)

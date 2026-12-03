@@ -118,6 +118,9 @@ export const getRun = (threadId: string, classId: number) =>
 export const revertRevision = (draftFileId: number) =>
   agentsFetch<{ reverted: number; current: number }>(`/materials/revisions/${draftFileId}/revert`, { method: 'POST' });
 
+export const submitRevision = (draftFileId: number) =>
+  agentsFetch<{ status: string }>(`/materials/revisions/${draftFileId}/submit`, { method: 'POST' });
+
 /** The new version as .docx.  A fetch (not a plain link) so the teacher's session token is sent. */
 export const downloadRevisionDocx = (draftFileId: number, fileName: string) =>
   downloadAgentFile(`/materials/revisions/${draftFileId}/docx`, fileName);

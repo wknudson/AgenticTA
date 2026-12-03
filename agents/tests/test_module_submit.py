@@ -60,6 +60,21 @@ def test_publish_problems_rules():
     assert pkg.publish_problems({}, [{"kind": "explain"}], 0) == ["Set the lesson date.", "Set the due date."]
 
 
+def test_module_title_updates_game_headings_before_and_at_publication(client):
+    pid = _draft(client)
+    _fill(client, pid)
+    title = 'Negative Constant Factor Signs'
+    result = client.patch(f'/agents/games/unit-package/{pid}', json={'settings': {'title': title}})
+    assert result.status_code == 200, result.text
+    package = pkg.get_package(pid)
+    assert all(a['title'] == f"{title} {pkg.KIND_TITLES[a['kind']]}" for a in package['activities'])
+    # Publication also repairs headings from packages created before rename synchronization.
+    with connect() as conn:
+        conn.execute("UPDATE study_activities SET title = 'Untitled module' WHERE package_id = ?", (pid,))
+    pkg.publish(pid)
+    assert all(a['title'] == f"{title} {pkg.KIND_TITLES[a['kind']]}" for a in pkg.get_package(pid)['activities'])
+
+
 def test_draft_empty_files_no_approval_and_submit_validates(client):
     pid = _draft(client)
     assert _pending(pid) == []
