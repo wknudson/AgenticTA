@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Check, FileText, Loader2, X } from 'lucide-react';
 import type { MaterialsRun, Revision } from '../agents/materials/materialsApi';
-import { AssignmentCard, StatusBadge, type Decide } from '../agents/materials/ChangeCards';
+import { AssignmentCard, StatusBadge, revisionStatus, type Decide } from '../agents/materials/ChangeCards';
+import { submitRevision } from '../agents/materials/materialsApi';
 import DiffView from '../agents/materials/DiffView';
 import { getRevisionDiff, type RevisionDiffResponse } from './api';
 
@@ -13,10 +14,24 @@ import { getRevisionDiff, type RevisionDiffResponse } from './api';
  * per the brief; if that call fails (e.g. the endpoint isn't live yet in some environment),
  * we fall back to the diff already embedded on the run's Revision so the page still works.
  */
-const DraftRevisionReview: React.FC<{ rev: Revision; decide: Decide; busy: boolean }> = ({ rev, decide, busy }) => {
+const DraftRevisionReview: React.FC<{ rev: Revision; decide: Decide; busy: boolean; onChanged: () => void; canSubmit: boolean }> = ({ rev, decide, busy, onChanged, canSubmit }) => {
   const [remoteDiff, setRemoteDiff] = useState<RevisionDiffResponse | null>(null);
   const [diffError, setDiffError] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const submit = async () => {
+    setSubmitting(true); setSubmitError(null);
+    try {
+      await submitRevision(rev.draft_file_id);
+    } catch (e) {
+      setSubmitError(e instanceof Error ? e.message : 'Could not submit this draft.');
+    } finally {
+      setSubmitting(false);
+      onChanged();
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -39,7 +54,7 @@ const DraftRevisionReview: React.FC<{ rev: Revision; decide: Decide; busy: boole
           <div className="flex items-center gap-2">
             <FileText className="w-4 h-4 text-gray-500 shrink-0" />
             <h4 className="font-medium text-gray-900 truncate">{rev.title}</h4>
-            <StatusBadge status={rev.status === 'draft' && rev.approval?.status !== 'pending' ? 'queued' : rev.status} />
+            <StatusBadge status={revisionStatus(rev)} />
           </div>
           <p className="text-xs text-gray-500 mt-0.5">
             {rev.base_file_name} · v{rev.base_version} → v{rev.version} · {stats.changed} changed, {stats.added} added, {stats.removed} removed line{stats.removed === 1 ? '' : 's'}
@@ -49,9 +64,19 @@ const DraftRevisionReview: React.FC<{ rev: Revision; decide: Decide; busy: boole
       {rev.summary && <p className="text-sm text-gray-800">{rev.summary}</p>}
       {diffError && <p className="text-xs text-amber-700">Couldn't load the standalone diff ({diffError}); showing the one from this run instead.</p>}
       <DiffView rows={rows} leftLabel={`Current (v${rev.base_version})`} rightLabel={`Proposed (v${rev.version})`} />
+      {submitError && <p role="alert" className="text-sm text-red-700">{submitError}</p>}
+      {rev.status === 'draft' && !rev.approval && (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs text-gray-600">Not submitted for publication. Submitting requests a separate approval.</p>
+          <button type="button" disabled={busy || submitting || !canSubmit} onClick={submit}
+            className="px-3 py-1.5 text-sm rounded-lg border border-gray-300 hover:bg-gray-50 disabled:opacity-50">
+            {submitting ? 'Submitting…' : 'Submit for review'}
+          </button>
+        </div>
+      )}
       {pending && rev.approval && (
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs text-gray-500">Approval 2 of 2 for this suggestion: publishing the file change.</p>
+          <p className="text-xs text-gray-500">Publication approval: this changes the current file.</p>
           {!rejecting ? (
             <div className="flex gap-2">
               <button type="button" disabled={busy} onClick={() => decide(rev.approval!.approval_id, 'approve')}
@@ -86,7 +111,7 @@ const DraftRevisionReview: React.FC<{ rev: Revision; decide: Decide; busy: boole
  * changes, each still needing the second (publication) approval. `run` is undefined while
  * still loading and null if it couldn't be fetched.
  */
-const DraftRunPanel: React.FC<{ run: MaterialsRun | undefined | null; decide: Decide; busy: boolean }> = ({ run, decide, busy }) => {
+const DraftRunPanel: React.FC<{ run: MaterialsRun | undefined | null; decide: Decide; busy: boolean; onChanged: () => void }> = ({ run, decide, busy, onChanged }) => {
   if (run === undefined) {
     return <p className="text-sm text-gray-500 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Drafting…</p>;
   }
@@ -95,13 +120,16 @@ const DraftRunPanel: React.FC<{ run: MaterialsRun | undefined | null; decide: De
   if (run.status === 'running') {
     return <p className="text-sm text-gray-500 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> The materials agent is drafting a revision…</p>;
   }
-  if (run.error) return <p className="text-sm text-red-700 whitespace-pre-wrap">{run.error}</p>;
   if (visibleRevisions.length === 0 && run.assignment_changes.length === 0) {
-    return <p className="text-sm text-gray-500">No file or assignment changes were drafted for this request.</p>;
+    return run.error
+      ? <p role="alert" className="text-sm text-red-700 whitespace-pre-wrap">{run.error}</p>
+      : <p className="text-sm text-gray-500">No file or assignment changes were drafted for this request.</p>;
   }
   return (
     <div className="space-y-3">
-      {visibleRevisions.map((rev) => <DraftRevisionReview key={rev.revision_id} rev={rev} decide={decide} busy={busy} />)}
+      {run.error && <p role="alert" className="text-sm text-red-700 whitespace-pre-wrap">{run.error}</p>}
+      {visibleRevisions.map((rev) => <DraftRevisionReview key={rev.revision_id} rev={rev} decide={decide} busy={busy}
+        onChanged={onChanged} canSubmit={run.status === 'done' || run.status === 'error'} />)}
       {run.assignment_changes.map((c) => <AssignmentCard key={c.approval_id} change={c} decide={decide} busy={busy} />)}
     </div>
   );

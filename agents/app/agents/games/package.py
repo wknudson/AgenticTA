@@ -280,10 +280,12 @@ def get_package(package_id: int) -> dict[str, Any] | None:
             return None
         acts = conn.execute("SELECT activity_id, kind, title, items_json, status FROM study_activities "
                             "WHERE package_id = ? ORDER BY activity_id", (package_id,)).fetchall()
+    settings = json.loads(row["settings_json"])
     return {
         "package_id": row["package_id"], "class_id": row["class_id"], "unit": row["unit"], "status": row["status"],
-        "settings": json.loads(row["settings_json"]), "generated_by": row["generated_by"],
-        "activities": [{"activity_id": a["activity_id"], "kind": a["kind"], "title": a["title"],
+        "settings": settings, "generated_by": row["generated_by"],
+        "activities": [{"activity_id": a["activity_id"], "kind": a["kind"],
+                        "title": f"{settings['title']} {KIND_TITLES[a['kind']]}",
                         "items": json.loads(a["items_json"])} for a in acts],
         "questions": json.loads(row["questions_json"] or "[]"),
         "assignment_id": row["assignment_id"],
@@ -464,6 +466,9 @@ def publish(package_id: int) -> dict[str, Any]:
                          (str(correct_id), qid))
         conn.execute("UPDATE study_activities SET status = 'published', assignment_id = ? "
                      "WHERE package_id = ? AND status = 'draft'", (assignment_id, package_id))
+        for kind, suffix in KIND_TITLES.items():
+            conn.execute("UPDATE study_activities SET title = ? WHERE package_id = ? AND kind = ?",
+                         (f"{s['title']} {suffix}", package_id, kind))
         conn.execute("UPDATE unit_packages SET status = 'published', assignment_id = ? WHERE package_id = ?",
                      (assignment_id, package_id))
 

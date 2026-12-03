@@ -1,6 +1,7 @@
 /** Typed calls to the filing pipeline (agents/app/agents/filing/router.py).  Owner: Will. */
 import { API_BASE } from '../../../services/api';
 import { agentsFetch } from '../../../services/agentsApi';
+import { prepareUploadFile } from './uploadFile';
 
 export interface DateMention {
   date: string;
@@ -92,11 +93,19 @@ export const searchLibrary = (classId: number, q: string, mode: SearchMode) =>
   );
 
 export async function uploadOne(classId: number, file: File): Promise<IngestResult> {
+  const contents = await prepareUploadFile(file);
   const form = new FormData();
   form.append('class_id', String(classId));
-  form.append('files', file);
-  const res = await agentsFetch<{ files: IngestResult[] }>('/filing/upload', { method: 'POST', body: form });
-  return res.files[0];
+  form.append('files', contents, file.name);
+  try {
+    const res = await agentsFetch<{ files: IngestResult[] }>('/filing/upload', { method: 'POST', body: form });
+    return res.files[0];
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error('The upload connection failed before a response was received. Refresh the Library to check whether the file arrived. If it did not, retry with the normal browser file picker; an extension or browser policy may be blocking the upload.');
+    }
+    throw error;
+  }
 }
 
 export const DOC_TYPE_LABELS: Record<string, string> = {

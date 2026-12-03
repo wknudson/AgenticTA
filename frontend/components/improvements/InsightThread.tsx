@@ -26,7 +26,8 @@ const InsightThread: React.FC<{
   draftRequested: boolean;
   decide: Decide;
   decideBusy: boolean;
-}> = ({ insight, busy, onDismiss, onRequestDraft, run, draftRequested, decide, decideBusy }) => {
+  onChanged: () => void;
+}> = ({ insight, busy, onDismiss, onRequestDraft, run, draftRequested, decide, decideBusy, onChanged }) => {
   const [showExamples, setShowExamples] = useState(false);
   const decided = insight.status !== 'new';
   const note = STATUS_NOTE[insight.status];
@@ -87,7 +88,7 @@ const InsightThread: React.FC<{
       {draftRequested && (
         <div className="border-t border-gray-100 pt-3 space-y-2">
           <p className="text-xs uppercase tracking-wide text-gray-500">Draft revision</p>
-          <DraftRunPanel run={run} decide={decide} busy={decideBusy} />
+          <DraftRunPanel run={run} decide={decide} busy={decideBusy} onChanged={onChanged} />
         </div>
       )}
       {insight.status === 'sent_to_materials' && !draftRequested && (

@@ -40,6 +40,9 @@ _COMMON_END = """
    every assignment whose due date or description must change, all together. These pause for the
    teacher. If the teacher rejects something with feedback, fix it if you can (draft again, ask
    again); otherwise leave it.
+   Calling apply_revision requests review: middleware pauses BEFORE the tool runs. A request to
+   "draft for review" or "do not publish automatically" normally still needs this approval request.
+   If the teacher explicitly requests an unsubmitted draft, leave it unsubmitted and say so clearly.
 
 Rules:
 - Never change points, scores or grades, and never delete anything. Assignment points are read-only.

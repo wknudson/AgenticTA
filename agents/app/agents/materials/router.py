@@ -43,7 +43,7 @@ from app.shared.hitl import checkpointer
 from app.shared.llm import model_spec
 from app.shared.settings import FILES_DIR
 
-from .agent import (ACTIVE_RUNS, DEMO_INSTRUCTION, build_agent, demo_planner, demo_targets, reconcile_interrupted,
+from .agent import (ACTIVE_RUNS, DEMO_INSTRUCTION, build_agent, build_revision_review, demo_planner, demo_targets, reconcile_interrupted,
                     record_run, runner)
 from functools import lru_cache
 
@@ -308,6 +308,30 @@ def download_docx(file_id: int):
     if f is None or rel is None or not (FILES_DIR / rel).is_file():
         raise HTTPException(404, "file not found")
     return FileResponse(FILES_DIR / rel, filename=f.original_name, media_type=DOCX_MIME)
+
+
+@router.post("/revisions/{file_id}/submit")
+def submit_revision(file_id: int):
+    """Queue an unsubmitted draft; the existing approval API still controls publication."""
+    rev = _revision(file_id)
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = conn.execute("SELECT status FROM material_revisions WHERE draft_file_id = ?", (file_id,)).fetchone()
+        base = conn.execute("SELECT status FROM library_files WHERE file_id = ?", (rev["base_file_id"],)).fetchone()
+        draft = conn.execute("SELECT status FROM library_files WHERE file_id = ?", (file_id,)).fetchone()
+        if current["status"] != "draft" or draft is None or draft["status"] != "draft":
+            raise HTTPException(409, "Only an unsubmitted draft can be sent for review.")
+        if base is None or base["status"] not in ("filed", "needs_review"):
+            raise HTTPException(409, "This draft is stale. Request a revision of the current file instead.")
+        if conn.execute("SELECT 1 FROM approvals WHERE agent = 'materials' AND action_name = 'apply_revision' "
+                        "AND json_extract(action_args, '$.draft_file_id') = ?", (file_id,)).fetchone():
+            raise HTTPException(409, "This draft already has a review decision or pending approval.")
+        updated = conn.execute("UPDATE materials_runs SET status = 'running', error = NULL WHERE thread_id = ? "
+                               "AND status IN ('done', 'error')", (rev["thread_id"],))
+        if updated.rowcount != 1:
+            raise HTTPException(409, "Wait until the existing run and its approvals finish.")
+    return runner.run({"review_draft_file_id": file_id}, class_id=rev["class_id"],
+                      thread_id=rev["thread_id"], graph=build_revision_review())
 
 
 @router.get("/revisions/{revision_id}/diff")

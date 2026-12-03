@@ -12,6 +12,16 @@ def auth(student_id: int) -> dict[str, str]:
     return {"Authorization": f"Bearer {issue_student_token(student_id)}"}
 
 
+def test_existing_published_games_use_current_assignment_title(client):
+    c = make_checkin()
+    with connect() as conn:
+        conn.execute("UPDATE assignments SET assignment_name = 'Renamed module' WHERE assignment_id = ?", (c.assignment_id,))
+        conn.execute("UPDATE study_activities SET title = 'Untitled module' WHERE assignment_id = ?", (c.assignment_id,))
+    result = client.get(f'/agents/games/practice/{c.assignment_id}', headers=auth(ENROLLED[0]))
+    assert result.status_code == 200
+    assert all(a['title'].startswith('Renamed module ') for a in result.json()['activities'])
+
+
 def test_practice_state_for_an_enrolled_student(client):
     c = make_checkin()
     with connect() as conn:  # teacher-side extras in items_json must never reach the student
