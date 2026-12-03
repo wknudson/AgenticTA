@@ -1,0 +1,84 @@
+Unit 1: Python Loops and Boundaries
+Intro to Programming Demo Lecture Notes
+Synthetic explanatory source for module generation and tutor grounding. All code is Python 3.
+
+Variable: a name referring to a value.
+Assignment: binding a name to a value, written with = in these examples.
+Comparison: an operation that tests a relationship and produces True or False.
+Boolean: a value that is either True or False.
+Loop: a construct that repeats a block of code.
+Iteration: one execution of a loop body.
+Loop body: the indented statements repeated by a loop.
+For loop: a loop that visits items from an iterable.
+Iterable: an object that can supply items one at a time, such as a list or range.
+While loop: a loop that repeats while its condition is True.
+Range: an immutable sequence of integers specified by start, stop, and step.
+Start: the first value of a nonempty range.
+Stop: the excluded boundary of a range.
+Step: the change between consecutive range values; it cannot be zero.
+Accumulator: a variable updated to combine values across iterations.
+Counter: a variable used to count events or iterations.
+Index: an integer position used to access a sequence element.
+Off-by-one error: using a boundary that causes one extra or one missing iteration or element.
+Infinite loop: a loop that does not terminate on its own.
+Trace table: a record of variable values as code executes.
+
+Range boundaries
+range(stop) uses start 0 and step 1. range(4) supplies 0, 1, 2, 3, not 4.
+range(start, stop) uses step 1. range(1, 5) supplies 1, 2, 3, 4, not 5.
+range(start, stop, step) uses the stated nonzero step. The stop value is always excluded.
+range(0, 6, 2) supplies 0, 2, 4.
+range(3, 0, -1) supplies 3, 2, 1.
+With a positive step, values must remain less than stop. With a negative step, values must
+remain greater than stop. range(5, 1) is empty because its default step is positive.
+An empty range produces zero loop-body executions.
+
+Worked example 1: tracing a sum
+total = 0
+for i in range(1, 5):
+    total = total + i
+print(total)
+
+Trace table:
+Before the loop: total is 0.
+Iteration 1: i is 1, total becomes 1.
+Iteration 2: i is 2, total becomes 3.
+Iteration 3: i is 3, total becomes 6.
+Iteration 4: i is 4, total becomes 10.
+The program prints 10. There is no iteration with i equal to 5.
+To sum 1 through 5 inclusively, use range(1, 6); the sum would then be 15.
+
+Worked example 2: repetition count versus printed value
+for i in range(4):
+    print(i)
+
+This prints four lines: 0, 1, 2, 3. Four iterations do not imply that 4 is printed.
+
+Worked example 3: list indices
+colors = ['red', 'green', 'blue']
+for i in range(len(colors)):
+    print(colors[i])
+
+len(colors) is 3; valid nonnegative indices are 0, 1, 2. Output is red, green, blue on
+separate lines. Using range(len(colors) + 1) would eventually try index 3 and raise IndexError.
+When the index is unnecessary, prefer for color in colors followed by print(color).
+
+Worked example 4: while boundaries
+n = 1
+while n < 4:
+    print(n)
+    n = n + 1
+
+This prints 1, 2, 3. The final increment makes n equal 4, so n < 4 is False.
+Changing the condition to n <= 4 would print 1, 2, 3, 4.
+Omitting the increment here would repeatedly print 1 because the condition would stay True.
+
+Accumulator placement
+Initialize total before the loop to retain a running sum. Resetting total to 0 inside each
+iteration discards earlier contributions. Keep the final print outside the loop if only the
+final total is wanted. Indentation changes which statements repeat.
+
+Checking your prediction
+List the actual values supplied by range before tracing the body. Record accumulator values
+after each iteration. Distinguish the final loop variable from the final accumulated total.
+For a boundary mistake, compare the intended last included value with the actual range values.

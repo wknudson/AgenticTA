@@ -1,0 +1,17 @@
+Python Loops Demo Calendar
+Synthetic schedule; dates are intentional.
+
+2026-12-14 First day of classes
+2026-12-15 Unit 1 reading - Python Loops and Boundaries notes
+2026-12-17 Unit 1 Python loops lesson
+2026-12-18 No school - teacher planning day
+2026-12-22 Unit 1 quiz - loops and boundaries
+2026-12-23 Unit 2 functions introduction
+2026-12-23 Last day of classes
+
+Intentional validation case:
+2026-12-19 Unit 1 extra practice quiz - invalid Saturday event
+
+The Saturday quiz should be skipped or rejected with a reason.
+Repeated events in the syllabus and calendar should not create duplicate published entries.
+Term boundaries and no-school markers configure the calendar rather than requiring ordinary events.
